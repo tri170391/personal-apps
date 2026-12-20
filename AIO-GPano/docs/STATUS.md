@@ -33,11 +33,10 @@
 - `.github/workflows/gpano-android.yml` orchestrates app builds. It checks the Actions caches before calling runtime builders.
 - `.github/workflows/gpano-rootfs.yml` builds the rootfs only when its cache key is missing or when manually dispatched.
 - `.github/workflows/gpano-proot-engine.yml` builds the engine only when its cache key is missing or when manually dispatched; it is reusable by other repositories.
-- The debug APK is signed with the debug key and verified with `apksigner`.
-- The release APK is signed only when the optional GPano release-key secrets are configured; otherwise it is explicitly named `*-release-unsigned.apk`.
-- Source archives are generated from the exact Git commit with top-level `AIO-GPano/`.
+- The release workflow requires the GPano signing secrets, builds a signed release APK, verifies it with `apksigner` and uploads only that APK.
+- Debug, unsigned release and source ZIP artifacts are no longer produced or delivered.
 
-A successful GitHub Actions run on commit `88a583e` built the Debian rootfs, pinned PRoot engine, debug APK and unsigned release APK. The debug APK passed `apksigner` verification. Subsequent workflow changes are verified by the run shown on GitHub; device testing remains outstanding.
+GitHub Actions has built the Debian rootfs, the pinned PRoot engine and the signed release APK successfully. The release APK is verified with `apksigner` before upload; device testing remains outstanding.
 
 ## Not yet demonstrated on device
 
@@ -51,7 +50,7 @@ A successful GitHub Actions run on commit `88a583e` built the Debian rootfs, pin
 ## Acceptance criteria
 
 1. GitHub Actions builds the rootfs and the pinned engine, and the APK workflow succeeds.
-2. The debug APK installs beside the existing GPano app.
+2. The signed release APK installs beside the existing GPano app.
 3. First-launch rootfs extraction succeeds.
 4. The Debian/Hugin smoke test runs through `ProotLauncher`.
 5. A single original TIFF is processed with standard `hugin_executor -s -t THREADS -p PREFIX JOB_PTO`; PTO output directives remain `#hugin_outputImageType jpg` and `#hugin_outputJPEGQuality 90`.
@@ -65,7 +64,6 @@ A successful GitHub Actions run on commit `88a583e` built the Debian rootfs, pin
 - An app-only change reuses both caches; it does not rebuild either runtime component.
 - A runtime component is rebuilt only when its own inputs change, its cache is unavailable, or its builder workflow is dispatched manually.
 - Docker and Gradle caches are managed by GitHub Actions; no local build-script cleanup is required.
-- The source archive is produced from Git, so generated runtime files are not mixed into source control.
 
 ## Historical notes
 
