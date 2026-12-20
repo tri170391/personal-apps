@@ -16,3 +16,6 @@ coverage/
 
 # Python virtualenvs used by CI icon generation.
 .venv/
+
+# Gradle cache
+.gradle/

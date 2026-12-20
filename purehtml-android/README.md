@@ -1,0 +1,41 @@
+# PureHTML for Android
+
+Android counterpart of the iOS PureHTML app: a lightweight, full-screen WebView for
+single-file interactive HTML artifacts (inline JS, Canvas/WebGL, Web Audio, external CDNs).
+
+## Features
+
+- Open `.html` files via the system document picker, or "Open with" / share from other apps.
+- Welcome screen with app icon, tagline, version, and a validated **Recent** list.
+- Hidden-by-default floating toolbar: close, open file, zoom −5%, zoom readout, zoom +5%, hide.
+- Toolbar collapses on downward scroll; never auto-opens on upward scroll.
+- Zoom is applied as injected CSS (`html { zoom: … }`) and persisted (default 75%).
+- Edge-to-edge layout with status-bar / navigation-bar / cutout insets accounted for.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `app/src/main/java/com/local/purehtml/MainActivity.kt` | All UI, WebView setup, file intents, toolbar, zoom |
+| `app/src/main/java/com/local/purehtml/RecentFilesStore.kt` | Recent files persisted in SharedPreferences with persisted SAF URI permissions |
+| `icon_tool.py` | Generates legacy and adaptive launcher icons with Pillow (run in CI) |
+| `app/build.gradle.kts` | App config; release build is signed with `signing/purehtml-release.p12` |
+| `.github/workflows/purehtml-android-build.yml` | CI: JDK 17 + Android SDK 35 + Gradle 8.9, builds `app-release.apk` |
+
+## Build
+
+Push changes under `purehtml-android/` (or run the workflow manually). The
+`PureHTML-Android-APK` artifact contains `app-release.apk`, installable by sideloading.
+
+The release signing key (`signing/purehtml-release.p12`, password `purehtml`, alias
+`purehtml`) is committed so CI builds can be installed over each other. This is a
+personal sideload app, not a Play Store release; treat the key accordingly.
+
+## Notes / known limitations
+
+- Content URIs (from SAF, "Open with", or share) don't expose a parent directory, so
+  relative resource URLs inside the HTML may not resolve. Absolute CDN URLs work.
+  `file://` URIs do get their parent directory as the base URL.
+- Recent entries use persisted SAF URI permissions; files opened through share intents
+  may not grant persistable permissions, so those entries are validated and pruned on
+  next start if the app can no longer read them.
