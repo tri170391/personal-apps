@@ -35,7 +35,7 @@ The workflows are:
 
 | Workflow | Purpose | Trigger |
 |---|---|---|
-| [`.github/workflows/gpano-android.yml`](https://github.com/tri170391/personal-apps/blob/main/.github/workflows/gpano-android.yml) | Checks runtime caches, builds and verifies the signed release APK and uploads that APK | Changes to `AIO-GPano/**`, manual dispatch |
+| [`.github/workflows/gpano-android.yml`](https://github.com/tri170391/personal-apps/blob/main/.github/workflows/gpano-android.yml) | Checks runtime caches, builds and verifies the signed release APK and uploads that APK | App/runtime build-input changes, workflow changes, manual dispatch |
 | [`.github/workflows/gpano-rootfs.yml`](https://github.com/tri170391/personal-apps/blob/main/.github/workflows/gpano-rootfs.yml) | Reusable Debian ARM64 rootfs builder | Called on a rootfs cache miss, or manual dispatch |
 | [`.github/workflows/gpano-proot-engine.yml`](https://github.com/tri170391/personal-apps/blob/main/.github/workflows/gpano-proot-engine.yml) | Reusable Android PRoot engine builder | Called on an engine cache miss, or manual dispatch |
 
@@ -62,7 +62,7 @@ The workflow uses GitHub-hosted Ubuntu runners with JDK 17, Android SDK Platform
 
 ### Workflow artifacts
 
-A successful build uploads only:
+The signed-release workflow uploads only:
 
 - `AIO-GPano-<version>-release.apk`
 

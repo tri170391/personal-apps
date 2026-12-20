@@ -4,7 +4,14 @@ on:
   push:
     branches: [ main ]
     paths:
-      - "AIO-GPano/**"
+      - "AIO-GPano/app/**"
+      - "AIO-GPano/build.gradle.kts"
+      - "AIO-GPano/settings.gradle.kts"
+      - "AIO-GPano/gradle.properties"
+      - "AIO-GPano/runtime/rootfs/**"
+      - "AIO-GPano/runtime/proot/build-proot-engine.sh"
+      - "AIO-GPano/runtime/proot/engine.lock"
+      - "AIO-GPano/runtime/proot/patch-upstream-engine.py"
       - ".github/workflows/gpano-android.yml"
       - ".github/workflows/gpano-rootfs.yml"
       - ".github/workflows/gpano-proot-engine.yml"
@@ -21,6 +28,7 @@ jobs:
   runtime-check:
     name: Check cached runtime components
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       rootfs_hit: ${{ steps.rootfs.outputs.cache-hit }}
       engine_hit: ${{ steps.engine.outputs.cache-hit }}
