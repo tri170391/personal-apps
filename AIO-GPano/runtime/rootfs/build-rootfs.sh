@@ -42,6 +42,15 @@ cp "$HERE/Dockerfile" "$HERE/template.pto" "$HERE/smoke-test.sh" "$CONTEXT/"
 
 echo '[ROOTFS] Building Debian Trixie ARM64 image from a temporary build workspace…'
 docker buildx build --platform linux/arm64 --load -t "$IMAGE" "$CONTEXT"
+
+echo '[ROOTFS] Running runtime smoke test…'
+docker run --rm --platform linux/arm64 "$IMAGE" /opt/aio-gpano/smoke-test.sh
+
+echo '[ROOTFS] Running hugin_executor functional test…'
+docker run --rm --platform linux/arm64 \
+  -v "$HERE/test:/test:ro" \
+  "$IMAGE" /test/functional-test.sh
+
 CONTAINER_ID="$(docker create --platform linux/arm64 "$IMAGE")"
 docker export "$CONTAINER_ID" -o "$WORK/rootfs-docker-export.tar"
 docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true

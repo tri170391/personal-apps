@@ -58,7 +58,7 @@ jobs:
             AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
             AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
             AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
-          key: gpano-rootfs-${{ hashFiles('AIO-GPano/runtime/rootfs/Dockerfile', 'AIO-GPano/runtime/rootfs/template.pto', 'AIO-GPano/runtime/rootfs/smoke-test.sh', 'AIO-GPano/runtime/rootfs/build-rootfs.sh') }}
+          key: gpano-rootfs-${{ hashFiles('AIO-GPano/runtime/rootfs/Dockerfile', 'AIO-GPano/runtime/rootfs/template.pto', 'AIO-GPano/runtime/rootfs/smoke-test.sh', 'AIO-GPano/runtime/rootfs/build-rootfs.sh', 'AIO-GPano/runtime/rootfs/test/**') }}
 
       - name: Set up QEMU for arm64 containers
         uses: docker/setup-qemu-action@v3

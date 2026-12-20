@@ -18,6 +18,8 @@ check awk
 check grep
 check sed
 check mktemp
+check setsid
+check exiftool
 
 printf '\n--- versions ---\n'
 hugin_executor --help >/tmp/aio-hugin-help.txt 2>&1 || true
@@ -25,6 +27,7 @@ head -n 3 /tmp/aio-hugin-help.txt
 nona --help >/tmp/aio-nona-help.txt 2>&1 || true
 head -n 2 /tmp/aio-nona-help.txt
 enblend --version 2>&1 | head -n 2 || fail=1
+exiftool -ver 2>&1 | head -n 1 || fail=1
 
 printf '\n--- PTO template ---\n'
 if grep -Fq '#hugin_outputImageType jpg' /opt/aio-gpano/template.pto && grep -Fq '#hugin_outputJPEGQuality 90' /opt/aio-gpano/template.pto; then

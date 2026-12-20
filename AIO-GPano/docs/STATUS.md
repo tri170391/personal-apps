@@ -72,3 +72,4 @@ GitHub Actions has built the Debian rootfs, the pinned PRoot engine and the sign
 - v0.2.14 introduced the centralised `files/temp` workspace.
 - v0.2.15 corrected temporary-path handling for debug builds and made cancellation wait for job process groups before cleanup.
 - The legacy Windows/WSL batch and PowerShell build scripts were removed in the GitHub Actions migration.
+- v0.2.16 trimmed the runtime rootfs and added a functional `hugin_executor` JPEG/GPano test to CI.

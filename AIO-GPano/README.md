@@ -6,7 +6,7 @@ AIO GPano is a completely separate Android application. It does not replace or m
 |---|---|
 | App name | AIO GPano |
 | Application ID | `com.aio.gpano` |
-| Version | `0.2.15` |
+| Version | `0.2.16` |
 | ABI | `arm64-v8a` |
 | Runtime | Prebuilt Debian Trixie ARM64 + Android PRoot engine |
 | Image scope | JPEG/TIFF input; JPEG output |
@@ -139,6 +139,14 @@ The existing runtime smoke test does not prove full Hugin processing or storage-
 - Legacy Windows batch/PowerShell build, signing setup, cleanup and source-packaging scripts were removed in the GitHub Actions migration.
 - Runtime artifacts are now produced by reusable GitHub workflows and retained through Actions caches/artifacts.
 - The Android workflow now delivers only the signed release APK; source archives and debug/unsigned APK artifacts are no longer produced.
+
+## v0.2.16 — smaller rootfs
+
+- Removed build-time package tooling (APT/dpkg/systemd/DBus data and binaries) from the runtime rootfs after the package manifest is recorded.
+- Removed GUI-only Hugin resources, the Celeste model, icons, MIME data, fonts, X11/GTK data, manuals and non-copyright documentation.
+- Kept the standard `hugin_executor`, `nona`, `enblend`, ExifTool, required shared libraries and Hugin assistant/output definitions.
+- Added a CI rootfs functional test that creates a synthetic TIFF, runs `hugin_executor -s`, verifies a JPEG is produced and verifies GPano metadata survives the pipeline.
+- The compressed rootfs fell from 119.2 MiB to 96.1 MiB; the expanded filesystem fell from 393.8 MiB to 320.9 MiB in this pass.
 
 ## v0.2.12 — one PRoot session per batch
 
