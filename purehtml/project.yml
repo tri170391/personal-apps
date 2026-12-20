@@ -9,6 +9,7 @@ targets:
     sources:
       - PureHTMLApp.swift
       - WebView.swift
+      - RecentFiles.swift
       - Assets.xcassets
     info:
       path: Generated-Info.plist
@@ -37,7 +38,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.local.purehtml
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "3"
+        CURRENT_PROJECT_VERSION: "4"
         GENERATE_INFOPLIST_FILE: "YES"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: "NO"

@@ -9,6 +9,8 @@ struct PureHTMLApp: App {
     @State private var isImporting = false
     @AppStorage("savedPageZoom") private var pageZoom: Double = 0.75
     @State private var showControls = false
+    @StateObject private var recentsStore = RecentFilesStore()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -122,7 +124,11 @@ struct PureHTMLApp: App {
                         .transition(.opacity)
                     }
                 } else {
-                    WelcomeView(isImporting: $isImporting)
+                    WelcomeView(
+                        isImporting: $isImporting,
+                        recents: recentsStore,
+                        openRecent: openRecent
+                    )
                 }
             }
             .fileImporter(
@@ -137,25 +143,45 @@ struct PureHTMLApp: App {
             .onOpenURL { incomingURL in
                 loadHTML(from: incomingURL)
             }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active {
+                    recentsStore.pruneInvalid()
+                }
+            }
         }
     }
 
-    private func loadHTML(from url: URL) {
+    private func openRecent(_ item: RecentFile) {
+        guard let url = recentsStore.resolve(item) else {
+            recentsStore.remove(item)
+            return
+        }
+        if !loadHTML(from: url) {
+            recentsStore.remove(item)
+        }
+    }
+
+    @discardableResult
+    private func loadHTML(from url: URL) -> Bool {
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
 
-        if let content = try? String(contentsOf: url, encoding: .utf8) {
-            baseURL = url.deletingLastPathComponent()
-            showControls = false
-            htmlContent = content
-        }
+        guard let content = try? String(contentsOf: url, encoding: .utf8) else { return false }
+
+        recentsStore.add(url: url)
+        baseURL = url.deletingLastPathComponent()
+        showControls = false
+        htmlContent = content
+        return true
     }
 }
 
 struct WelcomeView: View {
     @Binding var isImporting: Bool
+    @ObservedObject var recents: RecentFilesStore
+    let openRecent: (RecentFile) -> Void
     @State private var appeared = false
     @State private var glow = false
 
@@ -239,6 +265,58 @@ struct WelcomeView: View {
                 Spacer()
 
                 VStack(spacing: 14) {
+                    if !recents.items.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("RECENT")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.45))
+                                .padding(.horizontal, 4)
+
+                            ForEach(Array(recents.items.prefix(4))) { item in
+                                Button {
+                                    openRecent(item)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "doc.richtext")
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(Color(red: 0.98, green: 0.45, blue: 0.09))
+                                            .frame(width: 32, height: 32)
+                                            .background(
+                                                Color(red: 0.98, green: 0.45, blue: 0.09).opacity(0.14),
+                                                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            )
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.name)
+                                                .font(.system(size: 14, weight: .medium))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(1)
+                                            Text(item.lastOpened, style: .relative)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(.white.opacity(0.45))
+                                        }
+
+                                        Spacer(minLength: 0)
+
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(.white.opacity(0.3))
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(.white.opacity(0.08), lineWidth: 0.6)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 28)
+                        .padding(.bottom, 4)
+                    }
+
                     Button {
                         isImporting = true
                     } label: {

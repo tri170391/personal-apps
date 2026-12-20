@@ -10,6 +10,7 @@ Three.js).
 |---|---|
 | `PureHTMLApp.swift` | SwiftUI app lifecycle, file picker, URL handler, top status-bar vignette, floating Liquid Glass toolbar |
 | `WebView.swift` | `WKWebView` wrapper: CSS `zoom` injection, scroll-to-hide, viewport fallback, Liquid Glass modifiers |
+| `RecentFiles.swift` | Recent-file store: security-scoped bookmarks persisted in `UserDefaults`, startup/open validation and pruning |
 | `project.yml` | XcodeGen spec (generates `Generated-Info.plist`, so no manual Info.plist is needed) |
 | `.github/workflows/purehtml-build.yml` | Cloud build: generates the app icon with Pillow, runs XcodeGen, builds unsigned `.ipa`, uploads artifact |
 
