@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var pill: LinearLayout
     private lateinit var menuButton: ImageButton
     private lateinit var zoomLabel: TextView
+    private lateinit var topShade: View
 
     private lateinit var recentStore: RecentFilesStore
 
@@ -143,6 +144,12 @@ class MainActivity : ComponentActivity() {
 
         buildWelcome()
         buildControls()
+
+        topShade = View(this).apply { setBackgroundColor(Color.parseColor("#0F172A")) }
+        root.addView(
+            topShade,
+            FrameLayout.LayoutParams(MATCH_PARENT, 0, Gravity.TOP)
+        )
     }
 
     private fun buildWelcome() {
@@ -289,6 +296,10 @@ class MainActivity : ComponentActivity() {
             val pillLp = pill.layoutParams as FrameLayout.LayoutParams
             pillLp.bottomMargin = dp(12) + bars.bottom
             pill.layoutParams = pillLp
+
+            val shadeLp = topShade.layoutParams as FrameLayout.LayoutParams
+            shadeLp.height = bars.top
+            topShade.layoutParams = shadeLp
 
             insets
         }

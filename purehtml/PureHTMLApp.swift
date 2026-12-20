@@ -26,15 +26,7 @@ struct PureHTMLApp: App {
                     .ignoresSafeArea()
 
                     VStack {
-                        LinearGradient(
-                            colors: [
-                                Color.black.opacity(0.45),
-                                Color.black.opacity(0.15),
-                                Color.clear
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                        Color(red: 0.059, green: 0.090, blue: 0.165)
                         .frame(height: 64)
                         .ignoresSafeArea(edges: .top)
                         .allowsHitTesting(false)
