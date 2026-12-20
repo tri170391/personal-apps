@@ -50,6 +50,7 @@ struct WebView: UIViewControllerRepresentable {
     class Coordinator: NSObject, UIScrollViewDelegate, WKNavigationDelegate {
         var lastLoadedHTML: String?
         var webView: WKWebView?
+        var safeAreaInsets: UIEdgeInsets = .zero
         @Binding var showControls: Bool
 
         init(showControls: Binding<Bool>) {
@@ -75,11 +76,33 @@ struct WebView: UIViewControllerRepresentable {
             webView?.evaluateJavaScript(jsLines.joined(separator: "\n"), completionHandler: nil)
         }
 
+        func applySafeAreaInsets(_ insets: UIEdgeInsets) {
+            safeAreaInsets = insets
+            guard let scrollView = webView?.scrollView else { return }
+            let top = insets.top
+            let wasAtTop = scrollView.contentOffset.y <= -scrollView.contentInset.top + 1
+            scrollView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: insets.bottom, right: 0)
+            scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: insets.bottom, right: 0)
+            if wasAtTop && scrollView.contentOffset.y > -top {
+                scrollView.setContentOffset(CGPoint(x: 0, y: -top), animated: false)
+            }
+        }
+
+        func resetTopInset() {
+            guard let scrollView = webView?.scrollView else { return }
+            let top = safeAreaInsets.top
+            if scrollView.contentOffset.y > -top {
+                scrollView.setContentOffset(CGPoint(x: 0, y: -top), animated: false)
+            }
+        }
+
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            resetTopInset()
             applyZoom()
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            resetTopInset()
             applyZoom()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 self.applyZoom()
@@ -104,8 +127,11 @@ struct WebView: UIViewControllerRepresentable {
     }
 
     func makeUIViewController(context: Context) -> UIViewController {
-        let vc = UIViewController()
+        let vc = SafeAreaHostingController()
         vc.view.backgroundColor = .clear
+        vc.onSafeAreaChange = { [weak coordinator = context.coordinator] insets in
+            coordinator?.applySafeAreaInsets(insets)
+        }
 
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
@@ -134,6 +160,7 @@ struct WebView: UIViewControllerRepresentable {
         webView.navigationDelegate = context.coordinator
         vc.view.addSubview(webView)
         context.coordinator.webView = webView
+        context.coordinator.applySafeAreaInsets(vc.view.safeAreaInsets)
         return vc
     }
 
@@ -147,5 +174,19 @@ struct WebView: UIViewControllerRepresentable {
             context.coordinator.lastLoadedHTML = html
             webView.loadHTMLString(html, baseURL: baseURL)
         }
+    }
+}
+
+final class SafeAreaHostingController: UIViewController {
+    var onSafeAreaChange: ((UIEdgeInsets) -> Void)?
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        onSafeAreaChange?(view.safeAreaInsets)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        onSafeAreaChange?(view.safeAreaInsets)
     }
 }
