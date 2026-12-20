@@ -1,0 +1,51 @@
+name: Publish runtime asset to DSH-artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: App folder under DSH-artifacts (for example PureHTML or AIO-GPano)
+        required: true
+        type: string
+      asset_path:
+        description: Repository-relative path to the asset file
+        required: true
+        type: string
+      destination:
+        description: Destination path under the app folder (for example runtime/data.json)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish asset
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      link: ${{ steps.upload.outputs.link }}
+      file_id: ${{ steps.upload.outputs.file_id }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify asset exists
+        env:
+          ASSET_PATH: ${{ inputs.asset_path }}
+        run: |
+          if [ ! -f "$ASSET_PATH" ]; then
+            echo "Asset not found: $ASSET_PATH" >&2
+            exit 1
+          fi
+          sha256sum "$ASSET_PATH"
+
+      - name: Upload asset to DSH-artifacts
+        id: upload
+        uses: ./.github/actions/upload-to-drive
+        with:
+          source: ${{ inputs.asset_path }}
+          destination: ${{ format('{0}/{1}', inputs.app, inputs.destination) }}
+          rclone_config_b64: ${{ secrets.RCLONE_CONFIG_B64 }}
+          folder_id: ${{ secrets.GDRIVE_ARTIFACTS_FOLDER_ID }}
