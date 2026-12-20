@@ -3,6 +3,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Reuse the repository's shared Android release signing identity; the workflow
+// supplies these environment variables from GitHub Actions secrets.
+val releaseStoreFile = System.getenv("PUREHTML_KEYSTORE_FILE")
+val releaseStorePassword = System.getenv("PUREHTML_KEYSTORE_PASSWORD")
+val releaseKeyAlias = System.getenv("PUREHTML_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("PUREHTML_KEY_PASSWORD")
+val hasReleaseSigning = !releaseStoreFile.isNullOrBlank() &&
+    !releaseStorePassword.isNullOrBlank() && !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
 android {
     namespace = "com.local.purehtml"
     compileSdk = 35
@@ -16,19 +26,22 @@ android {
     }
 
     signingConfigs {
-        create("release") {
-            storeFile = rootProject.file("signing/purehtml-release.p12")
-            storeType = "PKCS12"
-            storePassword = "purehtml"
-            keyAlias = "purehtml"
-            keyPassword = "purehtml"
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

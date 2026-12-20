@@ -19,17 +19,30 @@ single-file interactive HTML artifacts (inline JS, Canvas/WebGL, Web Audio, exte
 | `app/src/main/java/com/local/purehtml/MainActivity.kt` | All UI, WebView setup, file intents, toolbar, zoom |
 | `app/src/main/java/com/local/purehtml/RecentFilesStore.kt` | Recent files persisted in SharedPreferences with persisted SAF URI permissions |
 | `icon_tool.py` | Generates legacy and adaptive launcher icons with Pillow (run in CI) |
-| `app/build.gradle.kts` | App config; release build is signed with `signing/purehtml-release.p12` |
-| `.github/workflows/purehtml-android-build.yml` | CI: JDK 17 + Android SDK 35 + Gradle 8.9, builds `app-release.apk` |
+| `app/build.gradle.kts` | App config; release build is signed from CI-provided environment variables |
+| `.github/workflows/purehtml-android-build.yml` | CI: JDK 17 + Android SDK 35 + Gradle 8.9, builds and verifies `app-release.apk` |
 
 ## Build
 
 Push changes under `purehtml-android/` (or run the workflow manually). The
 `PureHTML-Android-APK` artifact contains `app-release.apk`, installable by sideloading.
 
-The release signing key (`signing/purehtml-release.p12`, password `purehtml`, alias
-`purehtml`) is committed so CI builds can be installed over each other. This is a
-personal sideload app, not a Play Store release; treat the key accordingly.
+## Release signing
+
+The release APK reuses the repository's shared Android signing identity; no key is
+stored in the repository. The workflow reads these repository secrets (the `GPANO_*`
+equivalents are also accepted):
+
+- `ANDROID_KEYSTORE_BASE64` — base64-encoded keystore
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+It decodes the keystore into `$RUNNER_TEMP`, maps it to the `PUREHTML_KEY*`
+environment variables consumed by Gradle, fails before building if any secret is
+missing, and runs `apksigner verify` on the result. Builds signed with this key can
+only update installations that were signed with the same key; the earlier build signed
+with the removed `purehtml-release.p12` must be uninstalled once.
 
 ## Notes / known limitations
 
