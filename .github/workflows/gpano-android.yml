@@ -38,7 +38,10 @@ jobs:
         id: rootfs
         uses: actions/cache/restore@v4
         with:
-          path: AIO-GPano/app/src/main/assets/runtime
+          path: |
+            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
+            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
+            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
           key: gpano-rootfs-${{ hashFiles('AIO-GPano/runtime/rootfs/Dockerfile', 'AIO-GPano/runtime/rootfs/template.pto', 'AIO-GPano/runtime/rootfs/smoke-test.sh', 'AIO-GPano/runtime/rootfs/build-rootfs.sh') }}
           lookup-only: true
 
@@ -46,7 +49,10 @@ jobs:
         id: engine
         uses: actions/cache/restore@v4
         with:
-          path: AIO-GPano/vendor/oonid-pr/android/proot-engine
+          path: |
+            AIO-GPano/vendor/oonid-pr/android/proot-engine
+            AIO-GPano/runtime/proot/engine-build-manifest.txt
+            AIO-GPano/runtime/proot/engine-build-manifest.sha256
           key: gpano-engine-${{ hashFiles('AIO-GPano/runtime/proot/engine.lock', 'AIO-GPano/runtime/proot/build-proot-engine.sh', 'AIO-GPano/runtime/proot/patch-upstream-engine.py') }}
           lookup-only: true
 
@@ -95,7 +101,10 @@ jobs:
         if: ${{ needs.rootfs.result == 'skipped' }}
         uses: actions/cache/restore@v4
         with:
-          path: AIO-GPano/app/src/main/assets/runtime
+          path: |
+            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
+            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
+            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
           key: gpano-rootfs-${{ hashFiles('AIO-GPano/runtime/rootfs/Dockerfile', 'AIO-GPano/runtime/rootfs/template.pto', 'AIO-GPano/runtime/rootfs/smoke-test.sh', 'AIO-GPano/runtime/rootfs/build-rootfs.sh') }}
 
       - name: Download rebuilt PRoot engine
@@ -109,7 +118,10 @@ jobs:
         if: ${{ needs.engine.result == 'skipped' }}
         uses: actions/cache/restore@v4
         with:
-          path: AIO-GPano/vendor/oonid-pr/android/proot-engine
+          path: |
+            AIO-GPano/vendor/oonid-pr/android/proot-engine
+            AIO-GPano/runtime/proot/engine-build-manifest.txt
+            AIO-GPano/runtime/proot/engine-build-manifest.sha256
           key: gpano-engine-${{ hashFiles('AIO-GPano/runtime/proot/engine.lock', 'AIO-GPano/runtime/proot/build-proot-engine.sh', 'AIO-GPano/runtime/proot/patch-upstream-engine.py') }}
 
       - name: Set up JDK 17
