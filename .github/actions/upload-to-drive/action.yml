@@ -15,6 +15,11 @@ inputs:
     description: Google Drive folder ID for DSH-artifacts.
     required: true
 
+outputs:
+  link:
+    description: Public Google Drive share link for the uploaded artifact.
+    value: ${{ steps.upload.outputs.link }}
+
 runs:
   using: composite
   steps:
@@ -32,6 +37,7 @@ runs:
         fi
 
     - name: Upload to DSH-artifacts
+      id: upload
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
@@ -54,3 +60,12 @@ runs:
           --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID" \
           --retries 3 --low-level-retries 5 --stats-one-line --stats 30s
         rclone lsf "gdrive:$parent" --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID"
+        link="$(rclone link "gdrive:$DESTINATION" --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID")"
+        test -n "$link"
+        printf 'link=%s\n' "$link" >> "$GITHUB_OUTPUT"
+        {
+          echo "### Google Drive artifact"
+          echo
+          echo "- File: \`$DESTINATION\`"
+          echo "- Link: $link"
+        } >> "$GITHUB_STEP_SUMMARY"
