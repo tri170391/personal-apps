@@ -62,6 +62,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       /usr/lib/binfmt.d \
       /usr/lib/modules-load.d \
       /usr/lib/udev \
+      /usr/bin/python3* \
+      /usr/lib/python3 \
+      /usr/lib/python3.13 \
+      /usr/share/python3 \
+      /usr/lib/hugin/libceleste* \
+      /usr/lib/hugin/libicpfindlib* \
+      /usr/lib/hugin/liblocalfeatures* \
+      /usr/share/hugin/data/plugins \
+      /usr/share/hugin/data/plugins-templates \
+      /usr/share/perl5/Image/ExifTool/Geolocation.dat \
+      /usr/lib/aarch64-linux-gnu/libwx_gtk3u_stc* \
+      /usr/lib/aarch64-linux-gnu/libwx_gtk3u_richtext* \
+      /usr/lib/aarch64-linux-gnu/libwx_gtk3u_propgrid* \
+      /usr/lib/aarch64-linux-gnu/libwx_gtk3u_aui* \
+      /usr/lib/aarch64-linux-gnu/libwx_gtk3u_ribbon* \
+      /usr/lib/aarch64-linux-gnu/libwx_baseu_net* \
+      /usr/lib/aarch64-linux-gnu/libwx_gtk3u_adv* \
       /usr/sbin/init \
       /usr/share/apt \
       /usr/share/ca-certificates \
@@ -86,7 +103,36 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       /var/lib/dbus \
       /var/lib/dpkg \
       /var/lib/systemd \
-    && find /usr/share/doc -type f ! -name copyright -delete
+    && find /usr/share/doc -type f ! -name copyright -delete \
+    && find /usr/share/perl5 -name '*.pod' -delete \
+    && find /usr/lib/aarch64-linux-gnu/perl/5.40.1/CORE -name '*.h' -delete \
+    && rm -f \
+      /usr/bin/align_image_stack \
+      /usr/bin/autooptimiser \
+      /usr/bin/celeste_standalone \
+      /usr/bin/checkpto \
+      /usr/bin/cpclean \
+      /usr/bin/cpfind \
+      /usr/bin/deghosting_mask \
+      /usr/bin/fulla \
+      /usr/bin/geocpset \
+      /usr/bin/hugin_hdrmerge \
+      /usr/bin/hugin_lensdb \
+      /usr/bin/hugin_stacker \
+      /usr/bin/icpfind \
+      /usr/bin/linefind \
+      /usr/bin/pano_modify \
+      /usr/bin/pano_trafo \
+      /usr/bin/pto_gen \
+      /usr/bin/pto_lensstack \
+      /usr/bin/pto_mask \
+      /usr/bin/pto_merge \
+      /usr/bin/pto_move \
+      /usr/bin/pto_template \
+      /usr/bin/pto_var \
+      /usr/bin/tca_correct \
+      /usr/bin/verdandi \
+      /usr/bin/vig_optimize
 
 COPY template.pto /opt/aio-gpano/template.pto
 COPY smoke-test.sh /opt/aio-gpano/smoke-test.sh

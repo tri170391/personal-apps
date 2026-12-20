@@ -6,7 +6,7 @@ AIO GPano is a completely separate Android application. It does not replace or m
 |---|---|
 | App name | AIO GPano |
 | Application ID | `com.aio.gpano` |
-| Version | `0.2.16` |
+| Version | `0.2.17` |
 | ABI | `arm64-v8a` |
 | Runtime | Prebuilt Debian Trixie ARM64 + Android PRoot engine |
 | Image scope | JPEG/TIFF input; JPEG output |
@@ -139,6 +139,14 @@ The existing runtime smoke test does not prove full Hugin processing or storage-
 - Legacy Windows batch/PowerShell build, signing setup, cleanup and source-packaging scripts were removed in the GitHub Actions migration.
 - Runtime artifacts are now produced by reusable GitHub workflows and retained through Actions caches/artifacts.
 - The Android workflow now delivers only the signed release APK; source archives and debug/unsigned APK artifacts are no longer produced.
+
+## v0.2.17 — second rootfs trim
+
+- Removed the Python standard library, Python packages and Python executables while retaining `libpython3.13.so`, which `hugin_python_interface` links at load time.
+- Removed Hugin command-line tools not used by the normal `hugin_executor -s` pipeline, plus their unused `libceleste`, `libicpfindlib`, `liblocalfeatures` libraries.
+- Removed WX libraries outside the `hugin_executor` dependency closure (STC, RichText, propGrid, AUI, ribbon, net and advanced libraries).
+- Removed Perl CORE headers, ExifTool POD documentation and the Geolocation database.
+- The compressed rootfs fell from 96.1 MiB to 77.1 MiB; the expanded filesystem fell from 320.9 MiB to 258.0 MiB. The functional `hugin_executor` JPEG/GPano test still passes.
 
 ## v0.2.16 — smaller rootfs
 
