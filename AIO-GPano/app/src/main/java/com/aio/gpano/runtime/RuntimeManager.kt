@@ -8,14 +8,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.UUID
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 
 /**
- * Owns the fixed, offline Debian image and launches it through oonid/pr's Android engine.
- * The native PRoot, loader and pr-cli executables are supplied by :proot-engine in jniLibs.
+ * Owns the fixed Debian image and launches it through oonid/pr's Android engine.
+ * The image is downloaded from the public DSH-artifacts Drive file named by the
+ * tiny runtime.json asset packaged in the APK. The native PRoot, loader and
+ * pr-cli executables are supplied by :proot-engine in jniLibs.
  */
 class RuntimeManager(private val context: Context) {
     private val prefix = File(context.filesDir, "usr")
@@ -23,6 +30,7 @@ class RuntimeManager(private val context: Context) {
     private val home = File(context.filesDir, "home")
     private val tempWorkspace = File(context.filesDir, "temp")
     private val prootCache = File(context.cacheDir, "proot")
+    private val runtimeMarker = File(context.filesDir, "runtime-installed.sha256")
     private val nativeDir = File(context.applicationInfo.nativeLibraryDir)
     private val prCliNative = File(nativeDir, "libpr-cli.so")
     private val prootNative = File(nativeDir, "libproot.so")
@@ -52,9 +60,16 @@ class RuntimeManager(private val context: Context) {
         // Remove private staging left by versions that used persistent gpano subdirectories.
         File(context.filesDir, "gpano/output").deleteRecursively()
         File(context.filesDir, "gpano/scripts").deleteRecursively()
+        // Remove abandoned runtime-download and interrupted-install state.
+        File(context.filesDir, "aio-gpano-rootfs.tar.gz").delete()
+        File(rootfs.parentFile, "aio-gpano.installing").deleteRecursively()
+        File(rootfs.parentFile, "aio-gpano.previous").deleteRecursively()
     }
 
     fun isInstalled(): Boolean {
+        val manifest = runCatching { readRuntimeManifest() }.getOrNull() ?: return false
+        val marker = runCatching { runtimeMarker.readText(StandardCharsets.UTF_8).trim() }.getOrDefault("")
+        if (marker != manifest.sha256) return false
         val template = File(rootfs, "opt/aio-gpano/template.pto")
         val templateText = runCatching { template.readText() }.getOrDefault("")
         val jpegTemplateReady = templateText.contains("#hugin_outputImageType jpg") &&
@@ -63,13 +78,16 @@ class RuntimeManager(private val context: Context) {
     }
 
     fun status(): String = buildString {
+        val manifest = runCatching { readRuntimeManifest() }.getOrNull()
         appendLine("Application ID: ${context.packageName}")
         appendLine("Device ABI: ${android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}")
         appendLine("PRoot engine: ${if (prootNative.isFile && prootNative.canRead()) "bundled" else "missing"}")
         appendLine("PRoot loader: ${if (loaderNative.isFile && loaderNative.canRead()) "bundled" else "missing"}")
         appendLine("pr-cli: ${if (prCliNative.isFile && prCliNative.canRead()) "bundled" else "missing"}")
         appendLine("Debian rootfs: ${if (File(rootfs, "bin/bash").isFile) "installed" else "not installed"}")
-        appendLine("Rootfs asset: ${assetExists(ROOTFS_ASSET)}")
+        appendLine("Runtime manifest: ${if (manifest == null) "invalid" else "configured"}")
+        appendLine("Runtime ID: ${manifest?.sha256?.take(12) ?: "unknown"}")
+        appendLine("Installed runtime ID: ${runCatching { runtimeMarker.readText().trim().take(12) }.getOrDefault("none")}")
         appendLine("Engine library: ${runCatching { ProotLauncher::class.java.name }.getOrDefault("unavailable")}")
     }
 
@@ -78,29 +96,30 @@ class RuntimeManager(private val context: Context) {
         check(prootNative.isFile && loaderNative.isFile && prCliNative.isFile) {
             "The bundled PRoot engine payload is incomplete. Rebuild the APK with the engine native binaries."
         }
-        check(assetExists(ROOTFS_ASSET)) { "Missing $ROOTFS_ASSET. Run the gpano-rootfs GitHub Actions workflow first." }
+        val manifest = readRuntimeManifest()
 
         val prefixBin = File(prefix, "bin")
         val stage = File(prefix, "var/lib/pr/installed-rootfs/aio-gpano.installing")
-        val archive = File(context.filesDir, "aio-gpano-rootfs.tar.gz")
+        val previous = File(rootfs.parentFile, "aio-gpano.previous")
+        val archive = File(tempWorkspace, "rootfs-download.tar.gz")
+        check(tempWorkspace.mkdirs() || tempWorkspace.isDirectory) { "Could not create private temporary workspace." }
         stage.deleteRecursively()
+        archive.delete()
         check(stage.mkdirs() || stage.isDirectory) { "Could not create rootfs staging directory." }
         try {
-            onLog("Copying bundled Debian image…")
-            copyAsset(ROOTFS_ASSET, archive)
+            onLog("Downloading Debian ARM64 runtime…")
+            downloadRuntime(manifest, archive, onLog)
             onLog("Extracting prebuilt ARM64 rootfs…")
             extractTarGz(archive, stage)
             validateRootfs(stage)
 
             // pr-cli resolves the installed image at $APP_PREFIX/var/lib/pr/installed-rootfs/aio-gpano.
-            val previous = File(rootfs.parentFile, "aio-gpano.previous")
             previous.deleteRecursively()
             if (rootfs.exists()) check(rootfs.renameTo(previous)) { "Could not preserve the previous Debian image." }
             if (!stage.renameTo(rootfs)) {
                 if (previous.exists()) previous.renameTo(rootfs)
                 error("Could not activate the Debian rootfs.")
             }
-            previous.deleteRecursively()
 
             check(prefixBin.mkdirs() || prefixBin.isDirectory) { "Could not create runtime prefix bin directory." }
             prCliLink.delete()
@@ -108,13 +127,91 @@ class RuntimeManager(private val context: Context) {
             home.mkdirs()
             prootCache.mkdirs()
             check(prCliLink.exists()) { "Could not link the bundled pr-cli launcher." }
-            onLog("Debian image installed.")
+            runtimeMarker.writeText(manifest.sha256, StandardCharsets.UTF_8)
+            previous.deleteRecursively()
+            onLog("Debian runtime installed.")
             onLog("PRoot engine and loader are supplied by the APK; no packages were installed on-device.")
         } catch (t: Throwable) {
             stage.deleteRecursively()
             throw t
         } finally {
             archive.delete()
+        }
+    }
+
+    private data class RuntimeManifest(
+        val version: String,
+        val fileId: String,
+        val sha256: String,
+        val sizeBytes: Long
+    )
+
+    private fun readRuntimeManifest(): RuntimeManifest {
+        val text = context.assets.open(RUNTIME_MANIFEST).bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+        val json = JSONObject(text)
+        val fileId = json.optString("fileId").trim()
+        val sha256 = json.optString("sha256").trim().lowercase()
+        val sizeBytes = json.optLong("sizeBytes", 0L)
+        val version = json.optString("version", sha256).trim().ifEmpty { sha256 }
+        check(fileId.isNotEmpty() && !fileId.startsWith("REPLACE")) {
+            "Runtime manifest has no Drive file ID. Build through the GPano release workflow."
+        }
+        check(sha256.matches(Regex("[0-9a-f]{64}"))) { "Runtime manifest has an invalid SHA-256." }
+        check(sizeBytes > 0L) { "Runtime manifest has an invalid size." }
+        return RuntimeManifest(version, fileId, sha256, sizeBytes)
+    }
+
+    private fun downloadRuntime(manifest: RuntimeManifest, target: File, onLog: (String) -> Unit) {
+        val connection = URL(
+            "https://drive.usercontent.google.com/download?id=" +
+                URLEncoder.encode(manifest.fileId, StandardCharsets.UTF_8.name()) +
+                "&export=download&confirm=t"
+        ).openConnection() as HttpURLConnection
+        connection.connectTimeout = 30_000
+        connection.readTimeout = 60_000
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty("User-Agent", "AIO-GPano")
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val message = connection.errorStream?.bufferedReader()?.use { it.readText().take(500) }.orEmpty()
+                error("Runtime download failed (HTTP $code). $message".trim())
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            val configuredLength = connection.contentLengthLong
+            val expectedLength = if (configuredLength > 0L) configuredLength else manifest.sizeBytes
+            var total = 0L
+            var lastPercent = -1
+            connection.inputStream.use { input ->
+                FileOutputStream(target).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        total += read
+                        val percent = ((total * 100L) / expectedLength.coerceAtLeast(1L)).toInt()
+                        if (percent >= lastPercent + 5) {
+                            lastPercent = percent
+                            onLog("Downloaded ${percent.coerceAtMost(100)}% of the Debian runtime…")
+                        }
+                    }
+                }
+            }
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            if (total != manifest.sizeBytes) {
+                error("Runtime download size mismatch: expected ${manifest.sizeBytes}, got $total.")
+            }
+            if (!actualSha.equals(manifest.sha256, ignoreCase = true)) {
+                error("Runtime download checksum mismatch: expected ${manifest.sha256}, got $actualSha.")
+            }
+            onLog("Runtime download verified.")
+        } catch (t: Throwable) {
+            target.delete()
+            throw t
+        } finally {
+            connection.disconnect()
         }
     }
 
@@ -303,12 +400,6 @@ class RuntimeManager(private val context: Context) {
         check(File(dir, "usr/bin/enblend").isFile) { "Debian rootfs validation failed: enblend missing." }
     }
 
-    private fun assetExists(path: String): Boolean = runCatching { context.assets.open(path).close(); true }.getOrDefault(false)
-
-    private fun copyAsset(path: String, target: File) {
-        context.assets.open(path).use { input -> FileOutputStream(target).use { output -> input.copyTo(output) } }
-    }
-
     private fun extractTarGz(archive: File, destination: File) {
         val process = ProcessBuilder(
             "/system/bin/toybox", "tar", "-xzf", archive.absolutePath, "-C", destination.absolutePath
@@ -319,7 +410,7 @@ class RuntimeManager(private val context: Context) {
     }
 
     companion object {
-        private const val ROOTFS_ASSET = "runtime/rootfs-arm64.tar.gz.bin"
+        private const val RUNTIME_MANIFEST = "runtime/runtime.json"
         private val startupCleanupDone = java.util.concurrent.atomic.AtomicBoolean(false)
     }
 }

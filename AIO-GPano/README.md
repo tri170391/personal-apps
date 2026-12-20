@@ -6,12 +6,12 @@ AIO GPano is a completely separate Android application. It does not replace or m
 |---|---|
 | App name | AIO GPano |
 | Application ID | `com.aio.gpano` |
-| Version | `0.2.17` |
+| Version | `0.2.18` |
 | ABI | `arm64-v8a` |
 | Runtime | Prebuilt Debian Trixie ARM64 + Android PRoot engine |
 | Image scope | JPEG/TIFF input; JPEG output |
 
-The app connects the existing GPano Android processing UI to the bundled Debian/PRoot runtime and restores the original Hugin processing invocation.
+The app connects the existing GPano Android processing UI to a downloaded Debian/PRoot runtime and restores the original Hugin processing invocation.
 
 ## Architecture
 
@@ -19,7 +19,7 @@ The app connects the existing GPano Android processing UI to the bundled Debian/
 - Linux environment: fixed Debian ARM64 root filesystem, built by GitHub Actions with Docker Buildx and QEMU.
 - PRoot: existing Android engine from [`oonid/pr`](https://github.com/oonid/pr), integrated through its `:proot-engine` Android library.
 - Processing tools: Debian `hugin-tools` and Enblend. Hugin writes the final JPEG and its embedded GPano metadata.
-- Runtime behavior: first launch extracts the bundled rootfs; subsequent launches use it offline. No APT, Termux installation or package downloads occur on the device.
+- Runtime behavior: first launch downloads the versioned rootfs archive from the public DSH-artifacts Google Drive folder, verifies its SHA-256, extracts it and deletes the downloaded archive. Subsequent launches use the installed runtime offline. The APK contains only a small runtime manifest, not the rootfs. No APT, Termux installation or package installation occurs on the device.
 
 The upstream engine supplies the Android-native PRoot executable, loader, `pr-cli`, and PTY JNI bridge. AIO implements its `ProotHost` interface and uses `ProotLauncher` to run `pr-cli login aio-gpano`. The fixed rootfs is placed in the directory layout expected by `pr-cli`:
 
@@ -58,13 +58,15 @@ jobs:
       artifact_name: my-proot-engine
 ```
 
-The workflow uses GitHub-hosted Ubuntu runners with JDK 17, Android SDK Platform 35, Build Tools 35.0.0, NDK 27.0.12077973, CMake 3.22.1 and Gradle 8.9. Runtime preparation uses temporary directories and removes its working files on success, failure or interruption. Only generated deliverables are retained as workflow artifacts and Actions caches: the rootfs archive and checksums, the upstream Android Gradle module, the three ARM64 native payloads, and provenance manifests.
+The workflow uses GitHub-hosted Ubuntu runners with JDK 17, Android SDK Platform 35, Build Tools 35.0.0, NDK 27.0.12077973, CMake 3.22.1 and Gradle 8.9. Runtime preparation uses temporary directories and removes its working files on success, failure or interruption. The rootfs archive and checksums remain Actions build inputs/caches; the signed release APK is delivered as a workflow artifact. Before packaging, the same workflow publishes a versioned runtime archive to the public DSH-artifacts Google Drive folder and embeds its file ID, SHA-256 and size in the APK manifest.
 
 ### Workflow artifacts
 
 The signed-release workflow uploads only:
 
 - `AIO-GPano-<version>-release.apk`
+
+The workflow also publishes a runtime asset to `AIO-GPano/runtime/` in DSH-artifacts. That is a runtime build product, not a second APK artifact.
 
 The workflow prints the APK SHA-256 to the job log and verifies the release signature with `apksigner`. Debug, unsigned release and source ZIP artifacts are no longer produced or delivered. The source is maintained in the GitHub repository.
 
@@ -96,7 +98,7 @@ They are implementation details of the Actions workflows, not separate local bui
 
 ## App behavior
 
-1. First launch automatically extracts the bundled Debian rootfs into app-private storage.
+1. First launch downloads the versioned Debian rootfs from DSH-artifacts, verifies its SHA-256, and extracts it into app-private storage while deleting the downloaded archive.
 2. The app verifies Hugin executor, Nona and Enblend inside Debian.
 3. The integrated GPano UI selects TIFF inputs, prepares batches and launches the standard `hugin_executor -s -t … -p …` job through the upstream `ProotLauncher` API. The single-image PTO retains `n"TIFF_m c:LZW r:CROP"` and the original Hugin JPEG output directives; Hugin produces the final JPEG and embeds the GPano metadata itself. AIO does not run a custom executor, a separate ExifTool metadata-writing step, or a TIFF-to-JPEG conversion.
 4. Inputs are read from shared storage through the engine's `/storage` bind. Outputs are generated in app-private storage, then published to a selected SAF folder or `Download/GPano/Output` via MediaStore.
@@ -111,7 +113,7 @@ GitHub Actions has built the Debian rootfs, the pinned PRoot engine and the sign
 Device behavior still requires verification on the Lenovo Legion Y700:
 
 1. Install AIO GPano alongside the existing GPano app.
-2. Allow first-launch rootfs extraction.
+2. Allow first-launch runtime download and extraction.
 3. Run the Debian/Hugin smoke test through `ProotLauncher`.
 4. Verify the original processing flow: one TIFF per job, standard `hugin_executor -s -t … -p …`, PTO output directives `#hugin_outputImageType jpg` and `#hugin_outputJPEGQuality 90`, Hugin-generated embedded GPano metadata, and no separate metadata-writing step.
 5. Test single-image and multi-image processing, cancellation, force-stop recovery, output publication and final JPEG metadata.
@@ -124,11 +126,11 @@ The upstream `oonid/pr` project is multi-licensed. Its Android library and scrip
 
 ## Android rootfs archive compatibility
 
-The rootfs build expands Docker-exported hard links and repacks them as independent regular files before gzip compression. Android applications cannot create hard links under the untrusted-app SELinux policy, even in app-private storage. Debian symbolic links are preserved. The APK asset is named `rootfs-arm64.tar.gz.bin` so Android asset packaging does not strip the `.gz` suffix from the compressed payload.
+The rootfs build expands Docker-exported hard links and repacks them as independent regular files before gzip compression. Android applications cannot create hard links under the untrusted-app SELinux policy, even in app-private storage. Debian symbolic links are preserved. The build artifact remains `rootfs-arm64.tar.gz.bin`; it is published to Drive as a versioned `.tar.gz`, downloaded by the app, and deleted after extraction.
 
 ## Integrated GPano processing UI
 
-The integrated UI ports the GPano Android 1.1.29 Compose workflow into the independent `com.aio.gpano` application and replaces the Termux RUN_COMMAND bridge with the bundled Debian/PRoot runtime. The UI retains multi-file selection, batch preparation, worker/thread controls, progress and ETA, diagnostics, two output previews, cancellation, and final JPEG output checks.
+The integrated UI ports the GPano Android 1.1.29 Compose workflow into the independent `com.aio.gpano` application and replaces the Termux RUN_COMMAND bridge with the downloaded Debian/PRoot runtime. The UI retains multi-file selection, batch preparation, worker/thread controls, progress and ETA, diagnostics, two output previews, cancellation, and final JPEG output checks.
 
 Selected TIFFs are read from Android shared storage through the PRoot engine's `/storage` bind. Hugin writes completed JPEGs, including their embedded GPano metadata, to AIO's app-private output staging directory; Android then publishes them to the selected Storage Access Framework folder or to `Download/GPano/Output` through MediaStore. No Termux installation, permission, or package setup is used.
 
@@ -139,6 +141,16 @@ The existing runtime smoke test does not prove full Hugin processing or storage-
 - Legacy Windows batch/PowerShell build, signing setup, cleanup and source-packaging scripts were removed in the GitHub Actions migration.
 - Runtime artifacts are now produced by reusable GitHub workflows and retained through Actions caches/artifacts.
 - The Android workflow now delivers only the signed release APK; source archives and debug/unsigned APK artifacts are no longer produced.
+
+## v0.2.18 — runtime downloaded from DSH-artifacts
+
+- Removed the compressed Debian rootfs from the APK. The APK now contains only a small `runtime.json` manifest.
+- The release workflow publishes the versioned rootfs archive to the public DSH-artifacts Google Drive folder and injects its Drive file ID, SHA-256 and byte size into `runtime.json` before building the APK.
+- On first launch, or when the runtime SHA-256 changes, the app downloads the archive over HTTPS, verifies its SHA-256 and size, extracts it into app-private staging, activates it atomically and deletes the downloaded archive.
+- The installed runtime ID is recorded in app-private storage; unchanged runtimes are reused without downloading again.
+- The app now requires the Android Internet permission. First launch and runtime-version changes require network access; processing uses the installed runtime without further downloads.
+- Interrupted downloads and install staging are cleaned up on the next startup.
+- The base APK no longer carries the ~77 MiB rootfs archive; the extracted runtime remains ~258 MiB.
 
 ## v0.2.17 — second rootfs trim
 

@@ -12,17 +12,17 @@
 - Fixed Debian Trixie ARM64 rootfs, built by the reusable `gpano-rootfs` GitHub Actions workflow.
 - Existing Android-native PRoot engine from `oonid/pr`, built by the reusable `gpano-proot-engine` workflow at the commit pinned in `runtime/proot/engine.lock`.
 - Upstream `ProotHost` / `ProotLauncher` APIs and native PTY bridge.
-- No Termux app, RUN_COMMAND service, package installation or runtime downloads.
-- First launch extracts the bundled rootfs into the `pr-cli` installed-rootfs layout.
+- No Termux app, RUN_COMMAND service or package installation.
+- The rootfs is downloaded from the public DSH-artifacts Google Drive file named by the APK runtime manifest, SHA-256 verified, and extracted into the `pr-cli` installed-rootfs layout. The downloaded archive is deleted after installation.
 - The app runs a smoke test through `pr-cli login aio-gpano`.
 
 ## Implemented in source
 
 - New Android application identity and Compose panorama-processing UI ported from GPano Android 1.1.29.
 - Batch TIFF selection, preparation, worker/thread controls, progress/ETA, activity logs, dual previews, cancellation, and non-empty final JPEG checks.
-- Runtime adapter replacing Termux RUN_COMMAND with the bundled Debian/PRoot command session.
+- Runtime adapter replacing Termux RUN_COMMAND with the Debian/PRoot command session.
 - Shared-storage input access through the engine's `/storage` bind; app-private output staging followed by SAF/MediaStore publication.
-- First-launch rootfs extraction and integrity checks.
+- First-use runtime download, SHA-256 verification, extraction, atomic activation and installed-runtime version tracking.
 - Integration of the upstream `:proot-engine` Gradle module from the pinned engine build.
 - Runtime launcher using `ProotHost` and `ProotLauncher`, not direct ProcessBuilder execution of PRoot.
 - Source commit lock and SHA-256 build manifest generation.
@@ -51,7 +51,7 @@ GitHub Actions has built the Debian rootfs, the pinned PRoot engine and the sign
 
 1. GitHub Actions builds the rootfs and the pinned engine, and the APK workflow succeeds.
 2. The signed release APK installs beside the existing GPano app.
-3. First-launch rootfs extraction succeeds.
+3. First-launch runtime download, SHA-256 verification and rootfs extraction succeed.
 4. The Debian/Hugin smoke test runs through `ProotLauncher`.
 5. A single original TIFF is processed with standard `hugin_executor -s -t THREADS -p PREFIX JOB_PTO`; PTO output directives remain `#hugin_outputImageType jpg` and `#hugin_outputJPEGQuality 90`.
 6. The final JPEG is published to the selected destination with embedded GPano metadata and no separate metadata-writing stage.
@@ -74,3 +74,4 @@ GitHub Actions has built the Debian rootfs, the pinned PRoot engine and the sign
 - The legacy Windows/WSL batch and PowerShell build scripts were removed in the GitHub Actions migration.
 - v0.2.16 trimmed the runtime rootfs and added a functional `hugin_executor` JPEG/GPano test to CI.
 - v0.2.17 removed Python runtime files, unused Hugin tools/libraries and unused WX libraries, reducing the compressed rootfs to about 77 MiB.
+- v0.2.18 moved the rootfs out of the APK into a versioned public DSH-artifacts Drive download; the APK now embeds only the runtime manifest.

@@ -169,8 +169,11 @@ private fun RootScreen() {
                 }
                 val runtime = RuntimeManager(context)
                 if (!runtime.isInstalled()) {
-                    detail = "Installing bundled Debian ARM64 image…"
-                    runtime.install { line -> outputLines = outputLines + line }
+                    detail = "Downloading Debian ARM64 runtime…"
+                    runtime.install { line ->
+                        outputLines = outputLines + line
+                        scope.launch(Dispatchers.Main.immediate) { detail = line }
+                    }
                 }
                 detail = "Checking Hugin, Nona and Enblend…"
                 val result = RuntimeClient.run(context, """
@@ -822,7 +825,7 @@ private fun buildProcessJob(context: android.content.Context, item: InputItem, t
           command -v "${'$'}tool" >/dev/null 2>&1 || { echo "Missing required command: ${'$'}tool"; exit 42; }
         done
 
-        echo "GPANO_DIAGNOSTICS: AIO source version=0.2.17"
+        echo "GPANO_DIAGNOSTICS: AIO source version=0.2.18"
         echo "GPANO_DIAGNOSTICS: input=${'$'}SRC"
         echo "GPANO_DIAGNOSTICS: output directory=${'$'}OUT"
         echo "GPANO_DIAGNOSTICS: hugin_executor=$(command -v hugin_executor)"
