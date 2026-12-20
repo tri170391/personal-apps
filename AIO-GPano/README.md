@@ -150,7 +150,8 @@ The existing runtime smoke test does not prove full Hugin processing or storage-
 - The installed runtime ID is recorded in app-private storage; unchanged runtimes are reused without downloading again.
 - The app now requires the Android Internet permission. First launch and runtime-version changes require network access; processing uses the installed runtime without further downloads.
 - Interrupted downloads and install staging are cleaned up on the next startup.
-- The base APK no longer carries the ~77 MiB rootfs archive; the extracted runtime remains ~258 MiB.
+- The base APK no longer carries the ~77 MiB rootfs archive. The signed release APK is now about 41.5 MiB; the runtime download is 77.0 MiB and the expanded runtime is 258.0 MiB (about 300 MiB long-term after setup).
+- The public Drive download was verified independently: the runtime file downloaded over HTTPS and matched the manifest SHA-256. The APK contains `runtime.json` and no rootfs asset.
 
 ## v0.2.17 — second rootfs trim
 
