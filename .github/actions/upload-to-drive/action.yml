@@ -19,6 +19,9 @@ outputs:
   link:
     description: Public Google Drive share link for the uploaded artifact.
     value: ${{ steps.upload.outputs.link }}
+  file_id:
+    description: Google Drive file ID for the uploaded artifact.
+    value: ${{ steps.upload.outputs.file_id }}
 
 runs:
   using: composite
@@ -62,11 +65,15 @@ runs:
         rclone lsf "gdrive:$parent" --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID"
         link="$(rclone link "gdrive:$DESTINATION" --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID")"
         test -n "$link"
+        file_id="$(printf '%s' "$link" | sed -n 's/.*[?&]id=\([^&]*\).*/\1/p')"
+        test -n "$file_id"
         echo "Public Drive link: $link"
         printf 'link=%s\n' "$link" >> "$GITHUB_OUTPUT"
+        printf 'file_id=%s\n' "$file_id" >> "$GITHUB_OUTPUT"
         {
           echo "### Google Drive artifact"
           echo
           echo "- File: \`$DESTINATION\`"
           echo "- Link: $link"
+          echo "- File ID: \`$file_id\`"
         } >> "$GITHUB_STEP_SUMMARY"
