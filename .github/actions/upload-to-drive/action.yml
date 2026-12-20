@@ -1,0 +1,56 @@
+name: Upload artifact to Google Drive
+description: Upload one build artifact into the DSH-artifacts Drive folder.
+
+inputs:
+  source:
+    description: Repository-relative path to the file to upload.
+    required: true
+  destination:
+    description: Destination path relative to the DSH-artifacts Drive folder.
+    required: true
+  rclone_config_b64:
+    description: Base64-encoded rclone configuration.
+    required: true
+  folder_id:
+    description: Google Drive folder ID for DSH-artifacts.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install rclone
+      shell: bash
+      run: |
+        if command -v rclone >/dev/null 2>&1; then
+          exit 0
+        fi
+        if [ "$RUNNER_OS" = "macOS" ]; then
+          brew install rclone
+        else
+          sudo apt-get update
+          sudo apt-get install -y rclone
+        fi
+
+    - name: Upload to DSH-artifacts
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        RCLONE_CONFIG_B64: ${{ inputs.rclone_config_b64 }}
+        GDRIVE_ARTIFACTS_FOLDER_ID: ${{ inputs.folder_id }}
+        SOURCE: ${{ inputs.source }}
+        DESTINATION: ${{ inputs.destination }}
+      run: |
+        set -euo pipefail
+        if [ -z "$RCLONE_CONFIG_B64" ] || [ -z "$GDRIVE_ARTIFACTS_FOLDER_ID" ]; then
+          echo "Google Drive upload secrets are not configured." >&2
+          exit 1
+        fi
+        mkdir -p "$HOME/.config/rclone"
+        printf '%s' "$RCLONE_CONFIG_B64" | openssl base64 -d -A > "$HOME/.config/rclone/rclone.conf"
+        chmod 600 "$HOME/.config/rclone/rclone.conf"
+        parent="$(dirname "$DESTINATION")"
+        rclone mkdir "gdrive:$parent" --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID"
+        rclone copyto "$SOURCE" "gdrive:$DESTINATION" \
+          --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID" \
+          --retries 3 --low-level-retries 5 --stats-one-line --stats 30s
+        rclone lsf "gdrive:$parent" --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID"

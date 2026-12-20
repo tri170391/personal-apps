@@ -215,3 +215,11 @@ jobs:
           path: AIO-GPano/dist/AIO-GPano-${{ steps.app-version.outputs.version }}-release.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload signed release APK to DSH-artifacts
+        uses: ./.github/actions/upload-to-drive
+        with:
+          source: AIO-GPano/dist/AIO-GPano-${{ steps.app-version.outputs.version }}-release.apk
+          destination: AIO-GPano/AIO-GPano-${{ steps.app-version.outputs.version }}-release.apk
+          rclone_config_b64: ${{ secrets.RCLONE_CONFIG_B64 }}
+          folder_id: ${{ secrets.GDRIVE_ARTIFACTS_FOLDER_ID }}

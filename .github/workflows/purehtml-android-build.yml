@@ -89,3 +89,11 @@ jobs:
           path: purehtml-android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload APK to DSH-artifacts
+        uses: ./.github/actions/upload-to-drive
+        with:
+          source: purehtml-android/app/build/outputs/apk/release/app-release.apk
+          destination: PureHTML/PureHTML-android.apk
+          rclone_config_b64: ${{ secrets.RCLONE_CONFIG_B64 }}
+          folder_id: ${{ secrets.GDRIVE_ARTIFACTS_FOLDER_ID }}

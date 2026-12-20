@@ -91,3 +91,11 @@ jobs:
         with:
           name: PureHTML-IPA
           path: purehtml/PureHTML.ipa
+
+      - name: Upload IPA to DSH-artifacts
+        uses: ./.github/actions/upload-to-drive
+        with:
+          source: purehtml/PureHTML.ipa
+          destination: PureHTML/PureHTML.ipa
+          rclone_config_b64: ${{ secrets.RCLONE_CONFIG_B64 }}
+          folder_id: ${{ secrets.GDRIVE_ARTIFACTS_FOLDER_ID }}
