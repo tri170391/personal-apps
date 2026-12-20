@@ -161,12 +161,12 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(28), dp(48), dp(28), dp(28))
         }
-        welcomeScroll.addView(content, ScrollView.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        welcomeScroll.addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         val iconView = ImageView(this).apply {
             setImageResource(R.mipmap.ic_launcher)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            background = roundedDrawable(Color.parseColor("#111A30"), 24f, 0x33FFFFFF, 1f)
+            background = roundedDrawable(Color.parseColor("#111A30"), 24f, 0x33FFFFFF.toInt(), 1f)
             clipToOutline = true
         }
         content.addView(iconView, llParams(dp(104), dp(104)))
@@ -177,18 +177,18 @@ class MainActivity : ComponentActivity() {
         val tagline = makeText(
             "Open single-file HTML artifacts full screen,\nwith everything interactive.",
             14f,
-            0xA6FFFFFF,
+            0xA6FFFFFF.toInt(),
             gravity = Gravity.CENTER
         )
         content.addView(tagline, llParams(WRAP_CONTENT, WRAP_CONTENT, top = 8))
 
-        val version = makeText(versionText(), 11f, 0x8CFFFFFF, mono = true).apply {
+        val version = makeText(versionText(), 11f, 0x8CFFFFFF.toInt(), mono = true).apply {
             setPadding(dp(10), dp(5), dp(10), dp(5))
-            background = roundedDrawable(0x14FFFFFF, 11f, 0x1FFFFFFF, 1f)
+            background = roundedDrawable(0x14FFFFFF.toInt(), 11f, 0x1FFFFFFF.toInt(), 1f)
         }
         content.addView(version, llParams(WRAP_CONTENT, WRAP_CONTENT, top = 14))
 
-        recentLabel = makeText("RECENT", 11f, 0x73FFFFFF, bold = true).apply {
+        recentLabel = makeText("RECENT", 11f, 0x73FFFFFF.toInt(), bold = true).apply {
             letterSpacing = 0.12f
         }
         content.addView(recentLabel, llParams(WRAP_CONTENT, WRAP_CONTENT, top = 32))
@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity() {
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(15), dp(16), dp(15))
-            compoundDrawablesWithIntrinsicBounds(R.drawable.ic_folder, 0, 0, 0)
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_folder, 0, 0, 0)
             compoundDrawablePadding = dp(10)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -218,7 +218,7 @@ class MainActivity : ComponentActivity() {
         val hint = makeText(
             "Or share any .html file to PureHTML from the Files app.",
             13f,
-            0x8CFFFFFF,
+            0x8CFFFFFF.toInt(),
             gravity = Gravity.CENTER
         )
         content.addView(hint, llParams(WRAP_CONTENT, WRAP_CONTENT, top = 14))
@@ -231,7 +231,7 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), 0, dp(10), 0)
-            background = roundedDrawable(0xCC1A2238, 18f, 0x33FFFFFF, 1f)
+            background = roundedDrawable(0xCC1A2238.toInt(), 18f, 0x33FFFFFF.toInt(), 1f)
             elevation = dp(8).toFloat()
         }
         pill.addView(iconButton(R.drawable.ic_close, "Close") { closeViewer() })
@@ -258,7 +258,7 @@ class MainActivity : ComponentActivity() {
 
         menuButton = ImageButton(this).apply {
             setImageResource(R.drawable.ic_menu)
-            background = ovalDrawable(0xCC1A2238, 0x33FFFFFF)
+            background = ovalDrawable(0xCC1A2238.toInt(), 0x33FFFFFF.toInt())
             contentDescription = "Show controls"
             elevation = dp(6).toFloat()
             setOnClickListener { showControls(true) }
@@ -311,7 +311,7 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = roundedDrawable(0x12FFFFFF, 12f, 0x14FFFFFF, 1f)
+            background = roundedDrawable(0x12FFFFFF.toInt(), 12f, 0x14FFFFFF.toInt(), 1f)
             isClickable = true
             setOnClickListener { openRecent(item) }
         }
@@ -332,13 +332,13 @@ class MainActivity : ComponentActivity() {
                 item.openedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS
             ).toString(),
             11f,
-            0x73FFFFFF
+            0x73FFFFFF.toInt()
         )
         texts.addView(name)
         texts.addView(time)
         row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
 
-        val chevron = makeText("\u203A", 18f, 0x4DFFFFFF)
+        val chevron = makeText("\u203A", 18f, 0x4DFFFFFF.toInt())
         row.addView(chevron)
 
         row.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
@@ -350,6 +350,7 @@ class MainActivity : ComponentActivity() {
     // ---------- WebView ----------
 
     @SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION")
     private fun configureWebView() {
         webView.setBackgroundColor(Color.WHITE)
         val settings = webView.settings
@@ -363,9 +364,7 @@ class MainActivity : ComponentActivity() {
         settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         settings.cacheMode = WebSettings.LOAD_DEFAULT
-        @Suppress("DEPRECATION")
         settings.allowFileAccessFromFileURLs = true
-        @Suppress("DEPRECATION")
         settings.allowUniversalAccessFromFileURLs = true
 
         webView.webChromeClient = WebChromeClient()
@@ -421,6 +420,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
@@ -435,7 +435,6 @@ class MainActivity : ComponentActivity() {
                 val stream: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
-                    @Suppress("DEPRECATION")
                     intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
                 }
                 if (stream != null) {
@@ -605,7 +604,7 @@ class MainActivity : ComponentActivity() {
 
     private fun divider(): View {
         return View(this).apply {
-            setBackgroundColor(0x33FFFFFF)
+            setBackgroundColor(0x33FFFFFF.toInt())
             layoutParams = LinearLayout.LayoutParams(dp(1), dp(14)).apply {
                 leftMargin = dp(3)
                 rightMargin = dp(3)
