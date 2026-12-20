@@ -13,3 +13,6 @@ coverage/
 *.sqlite3
 *.db
 .DS_Store
+
+# Python virtualenvs used by CI icon generation.
+.venv/

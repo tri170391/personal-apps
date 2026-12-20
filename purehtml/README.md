@@ -1,0 +1,30 @@
+# PureHTML (iOS)
+
+A lightweight full-screen WebKit viewer for single-file interactive HTML artifacts
+(inline JS, Canvas/WebGL, Web Audio, and external CDNs such as Tailwind, React, or
+Three.js).
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `PureHTMLApp.swift` | SwiftUI app lifecycle, file picker, URL handler, top status-bar vignette, floating Liquid Glass toolbar |
+| `WebView.swift` | `WKWebView` wrapper: CSS `zoom` injection, scroll-to-hide, viewport fallback, Liquid Glass modifiers |
+| `project.yml` | XcodeGen spec (generates `Generated-Info.plist`, so no manual Info.plist is needed) |
+| `.github/workflows/purehtml-build.yml` | Cloud build: generates the app icon with Pillow, runs XcodeGen, builds unsigned `.ipa`, uploads artifact |
+
+## Build
+
+Pushes touching `purehtml/` trigger the `Build PureHTML IPA` workflow. Download the
+`PureHTML-IPA` artifact from the run and sideload `PureHTML.ipa` (e.g. via SideStore).
+Uninstall the previous `com.local.purehtml` app before installing a new build so iOS
+clears cached screen-size flags.
+
+## Behavior notes
+
+- Controls are hidden on launch; tap the bottom-right circular button to reveal the
+  floating pill (close, open file, zoom −5%, zoom readout, zoom +5%, hide).
+- Zoom is applied as injected CSS (`html { zoom: … }`) rather than `WKWebView.pageZoom`,
+  and persisted in `UserDefaults` under `savedPageZoom` (default 75%).
+- HTML is read into a string while the security-scoped resource is open and rendered
+  with `loadHTMLString(_:baseURL:)`, which avoids the sandbox race with `loadFileURL`.
