@@ -22,19 +22,20 @@ Do not replace this with `ProcessBuilder` executing a PRoot binary copied into `
 
 ## Build
 
-Run `00_setup_wsl.bat` once first. It installs/checks the WSL compiler prerequisites, including Rustup, Cargo and the Android ARM64 Rust target. The numbered Windows runtime entry point is `01_build_runtime.bat`, which calls `build-runtime.ps1`. It calls `build-proot-engine.sh` in WSL2. That script:
+The engine is built by the reusable workflow `.github/workflows/gpano-proot-engine.yml`. It installs the compiler prerequisites, Rust for `aarch64-linux-android`, and runs `build-proot-engine.sh`. That script:
 
-1. Shallow-clones `oonid/pr` into a unique temporary WSL `/tmp` workspace over HTTPS (and uses blob filtering where supported).
-2. Rewrites public GitHub SSH-style submodule URLs (`git@github.com:` and `ssh://git@github.com/`) to HTTPS, so a GitHub SSH key is not required.
+1. Shallow-clones `oonid/pr` at the exact commit recorded in `engine.lock` into a unique temporary workspace over HTTPS, using blob filtering where supported.
+2. Rewrites public GitHub SSH-style submodule URLs (`git@github.com:` and `ssh://git@github.com:`) to HTTPS, so a GitHub SSH key is not required.
 3. Syncs and fetches all source submodules recursively, including nested dependencies, with `--depth 1` and four parallel jobs. This avoids downloading full Git history for the main repository and its submodules.
-4. Resolves the requested ref (default `main`) once and writes the exact commit to `engine.lock`.
-5. Checks out that commit on later builds.
-6. Applies the narrow Gradle compatibility patch.
-7. Creates a unique temporary workspace under WSL `/tmp`. The complete upstream clone, recursive submodules, NDK archive and extraction, and all native compiler intermediates stay there.
-8. Copies only the upstream Android Gradle module needed by `settings.gradle.kts`, the three built native libraries, and provenance/checksum manifests back into the project. The full Git checkout, submodule working trees, NDK and compiler outputs never enter the project folder.
-9. Removes the entire temporary workspace automatically on success, failure or interruption. The pinned commit in `engine.lock` and the Gradle integration module/native payloads remain persistent for subsequent APK builds.
+4. Verifies the checked-out commit against `engine.lock`.
+5. Applies the narrow Gradle compatibility patch.
+6. Creates a unique temporary workspace. The complete upstream clone, recursive submodules, NDK archive and extraction, and all native compiler intermediates stay there.
+7. Copies only the upstream Android Gradle module needed by `settings.gradle.kts`, the three built native libraries, and provenance/checksum manifests back into the project. The full Git checkout, submodule working trees, NDK and compiler outputs never enter the project folder.
+8. Removes the entire temporary workspace automatically on success, failure or interruption. The pinned commit in `engine.lock` and the Gradle integration module/native payloads remain available as GitHub Actions cache/artifact outputs for subsequent APK builds.
 
-The URL rewrite is added to the WSL user Git configuration and only changes GitHub clone transport from SSH to HTTPS; it does not change repository identity or require credentials. The full engine source is fetched into temporary storage and discarded after each non-cached build. The pinned commit and generated SHA-256 manifests make the selected source and binaries auditable. Keep `engine.lock` with the project when sharing the source ZIP. The NDK download is temporary and is downloaded again if a future engine rebuild is needed.
+The APK workflow checks its engine cache before calling this builder, so ordinary app changes do not rebuild the engine. The workflow uses a GitHub mirror for the upstream musl submodule only in CI because `git.musl-libc.org` is not consistently reachable from hosted runners; the submodule commit is still pinned by the upstream repository. The full engine source is fetched into temporary storage and discarded after each non-cached build. The pinned commit and generated SHA-256 manifests make the selected source and binaries auditable. Keep `engine.lock` with the project when sharing the source ZIP.
+
+Other projects can call the reusable workflow directly; the workflow inputs select the tools repository/ref and artifact name. The artifact contains the staged Android Gradle module and its native payloads.
 
 ## Licensing
 

@@ -78,7 +78,7 @@ class RuntimeManager(private val context: Context) {
         check(prootNative.isFile && loaderNative.isFile && prCliNative.isFile) {
             "The bundled PRoot engine payload is incomplete. Rebuild the APK with the engine native binaries."
         }
-        check(assetExists(ROOTFS_ASSET)) { "Missing $ROOTFS_ASSET. Build the Debian image on Windows/WSL2 first." }
+        check(assetExists(ROOTFS_ASSET)) { "Missing $ROOTFS_ASSET. Run the gpano-rootfs GitHub Actions workflow first." }
 
         val prefixBin = File(prefix, "bin")
         val stage = File(prefix, "var/lib/pr/installed-rootfs/aio-gpano.installing")

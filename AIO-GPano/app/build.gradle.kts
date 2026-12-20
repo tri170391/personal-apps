@@ -5,7 +5,7 @@ plugins {
 }
 
 // Reuse the same personal GPano signing identity as GPano-Android.
-// scripts\build_release_apk.ps1 supplies these environment variables for the build.
+// The GPano GitHub Actions workflow supplies these environment variables from repository secrets.
 val releaseStoreFile = System.getenv("GPANO_KEYSTORE_FILE")
 val releaseStorePassword = System.getenv("GPANO_KEYSTORE_PASSWORD")
 val releaseKeyAlias = System.getenv("GPANO_KEY_ALIAS")

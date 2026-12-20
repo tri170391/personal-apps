@@ -1,4 +1,4 @@
-name: Build AIO GPano Android APK
+name: Build AIO GPano APK
 
 on:
   push:
@@ -6,10 +6,14 @@ on:
     paths:
       - "AIO-GPano/**"
       - ".github/workflows/gpano-android.yml"
+      - ".github/workflows/gpano-rootfs.yml"
+      - ".github/workflows/gpano-proot-engine.yml"
   pull_request:
     paths:
       - "AIO-GPano/**"
       - ".github/workflows/gpano-android.yml"
+      - ".github/workflows/gpano-rootfs.yml"
+      - ".github/workflows/gpano-proot-engine.yml"
   workflow_dispatch:
 
 permissions:
@@ -20,105 +24,93 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  rootfs:
-    name: Build Debian ARM64 rootfs
+  runtime-check:
+    name: Check cached runtime components
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    outputs:
+      rootfs_hit: ${{ steps.rootfs.outputs.cache-hit }}
+      engine_hit: ${{ steps.engine.outputs.cache-hit }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Restore rootfs cache
-        uses: actions/cache@v4
+      - name: Check rootfs cache
+        id: rootfs
+        uses: actions/cache/restore@v4
         with:
-          path: |
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
+          path: AIO-GPano/app/src/main/assets/runtime
           key: gpano-rootfs-${{ hashFiles('AIO-GPano/runtime/rootfs/Dockerfile', 'AIO-GPano/runtime/rootfs/template.pto', 'AIO-GPano/runtime/rootfs/smoke-test.sh', 'AIO-GPano/runtime/rootfs/build-rootfs.sh') }}
+          lookup-only: true
 
-      - name: Set up QEMU for arm64 containers
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build Debian rootfs
-        working-directory: AIO-GPano
-        run: bash runtime/rootfs/build-rootfs.sh
-
-      - name: Upload rootfs artifact
-        uses: actions/upload-artifact@v4
+      - name: Check PRoot engine cache
+        id: engine
+        uses: actions/cache/restore@v4
         with:
-          name: gpano-rootfs
-          path: |
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
-          if-no-files-found: error
-          retention-days: 7
+          path: AIO-GPano/vendor/oonid-pr/android/proot-engine
+          key: gpano-engine-${{ hashFiles('AIO-GPano/runtime/proot/engine.lock', 'AIO-GPano/runtime/proot/build-proot-engine.sh', 'AIO-GPano/runtime/proot/patch-upstream-engine.py') }}
+          lookup-only: true
+
+  rootfs:
+    name: Build changed Debian rootfs
+    needs: runtime-check
+    if: ${{ needs.runtime-check.outputs.rootfs_hit != 'true' }}
+    uses: ./.github/workflows/gpano-rootfs.yml
+    with:
+      tools_repository: ${{ github.repository }}
+      tools_ref: ${{ github.sha }}
 
   engine:
-    name: Build Android PRoot engine
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Restore PRoot engine cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            AIO-GPano/vendor/oonid-pr/android/proot-engine
-            AIO-GPano/runtime/proot/engine-build-manifest.txt
-            AIO-GPano/runtime/proot/engine-build-manifest.sha256
-          key: gpano-engine-${{ hashFiles('AIO-GPano/runtime/proot/engine.lock', 'AIO-GPano/runtime/proot/build-proot-engine.sh', 'AIO-GPano/runtime/proot/patch-upstream-engine.py') }}
-
-      - name: Install native build prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential git python3 make curl unzip file binutils \
-            pkg-config cmake clang lld libssl-dev ca-certificates
-
-      - name: Install Rust for Android ARM64
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
-      - name: Build PRoot engine module
-        working-directory: AIO-GPano
-        run: bash runtime/proot/build-proot-engine.sh
-
-      - name: Upload PRoot engine artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: gpano-engine
-          path: AIO-GPano/vendor/oonid-pr/android/proot-engine
-          if-no-files-found: error
-          retention-days: 7
+    name: Build changed PRoot engine
+    needs: runtime-check
+    if: ${{ needs.runtime-check.outputs.engine_hit != 'true' }}
+    uses: ./.github/workflows/gpano-proot-engine.yml
+    with:
+      tools_repository: ${{ github.repository }}
+      tools_ref: ${{ github.sha }}
 
   apk:
-    name: Build Android APKs
-    needs: [ rootfs, engine ]
+    name: Build Android APK
+    needs: [ runtime-check, rootfs, engine ]
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.runtime-check.result == 'success' &&
+        (needs.rootfs.result == 'success' || needs.rootfs.result == 'skipped') &&
+        (needs.engine.result == 'success' || needs.engine.result == 'skipped')
+      }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download Debian rootfs
+      - name: Download rebuilt rootfs
+        if: ${{ needs.rootfs.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: gpano-rootfs
           path: AIO-GPano/app/src/main/assets/runtime
 
-      - name: Download PRoot engine
+      - name: Restore cached rootfs
+        if: ${{ needs.rootfs.result == 'skipped' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: AIO-GPano/app/src/main/assets/runtime
+          key: gpano-rootfs-${{ hashFiles('AIO-GPano/runtime/rootfs/Dockerfile', 'AIO-GPano/runtime/rootfs/template.pto', 'AIO-GPano/runtime/rootfs/smoke-test.sh', 'AIO-GPano/runtime/rootfs/build-rootfs.sh') }}
+
+      - name: Download rebuilt PRoot engine
+        if: ${{ needs.engine.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
-          name: gpano-engine
+          name: gpano-proot-engine
           path: AIO-GPano/vendor/oonid-pr/android/proot-engine
+
+      - name: Restore cached PRoot engine
+        if: ${{ needs.engine.result == 'skipped' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: AIO-GPano/vendor/oonid-pr/android/proot-engine
+          key: gpano-engine-${{ hashFiles('AIO-GPano/runtime/proot/engine.lock', 'AIO-GPano/runtime/proot/build-proot-engine.sh', 'AIO-GPano/runtime/proot/patch-upstream-engine.py') }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -140,6 +132,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+
+      - name: Validate source invariants
+        working-directory: AIO-GPano
+        run: |
+          bash -n runtime/rootfs/build-rootfs.sh
+          bash -n runtime/rootfs/smoke-test.sh
+          bash -n runtime/proot/build-proot-engine.sh
+          python3 -m py_compile runtime/proot/patch-upstream-engine.py
+          grep -Fq 'n"TIFF_m c:LZW r:CROP"' runtime/rootfs/template.pto
+          grep -Fq '#hugin_outputImageType jpg' runtime/rootfs/template.pto
+          grep -Fq '#hugin_outputJPEGQuality 90' runtime/rootfs/template.pto
+          grep -Fq 'hugin_executor -s -t' app/src/main/java/com/aio/gpano/MainActivity.kt
 
       - name: Prepare optional release signing material
         env:
@@ -191,13 +195,16 @@ jobs:
           if [ -f "dist/AIO-GPano-${version}-release.apk" ]; then
             "${apksigner}" verify --verbose --print-certs "dist/AIO-GPano-${version}-release.apk"
           fi
-          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+
+          git -C "$GITHUB_WORKSPACE" archive --format=zip --prefix=AIO-GPano/ \
+            -o "$GITHUB_WORKSPACE/AIO-GPano/dist/AIO-GPano-${version}-source.zip" HEAD:AIO-GPano
+          (cd dist && sha256sum *.apk *-source.zip > SHA256SUMS.txt)
           ls -lh dist
 
-      - name: Upload APK artifacts
+      - name: Upload APK and source artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: AIO-GPano-${{ steps.app-version.outputs.version }}-apks
+          name: AIO-GPano-${{ steps.app-version.outputs.version }}
           path: AIO-GPano/dist/
           if-no-files-found: error
           retention-days: 14

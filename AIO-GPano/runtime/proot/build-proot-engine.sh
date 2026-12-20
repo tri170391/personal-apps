@@ -17,7 +17,7 @@ elif [[ -d "$HOME/.cargo/bin" ]]; then
   export PATH="$HOME/.cargo/bin:$PATH"
 fi
 for tool in git python3 make curl unzip sha256sum readelf file cargo rustc rustup; do
-  command -v "$tool" >/dev/null 2>&1 || { echo "[ERROR] Missing WSL2 build tool: $tool" >&2; exit 1; }
+  command -v "$tool" >/dev/null 2>&1 || { echo "[ERROR] Missing build tool: $tool" >&2; exit 1; }
 done
 
 LOCKED="$(sed -n 's/^commit=//p' "$LOCK" 2>/dev/null | head -n1 || true)"
@@ -120,7 +120,7 @@ echo "[ENGINE] Temporary build workspace: $WORK"
   bash scripts/build-pr-cli.sh
 )
 
-# Copy only the Android Gradle module needed by the Windows Gradle build.
+# Copy only the Android Gradle module needed by the app build.
 # Native outputs are inserted into its jniLibs directory; no Git checkout,
 # submodule working trees, NDK, or compiler intermediates leave /tmp.
 mkdir -p "$(dirname "$MODULE_OUT")"
@@ -149,7 +149,7 @@ done
   echo "recipe sha256: $RECIPE_HASH"
   echo 'target ABI: arm64-v8a'
   echo 'NDK: r27c (upstream pinned SHA-256)'
-  echo 'Build workspace: temporary WSL /tmp (removed after build)'
+  echo 'Build workspace: temporary CI workspace (removed after build)'
   (cd "$MODULE_OUT.tmp/$JNI_REL" && sha256sum libproot.so libproot-loader.so libpr-cli.so)
 } > "$MODULE_OUT.tmp/aio-build-manifest.txt"
 (cd "$MODULE_OUT.tmp/$JNI_REL" && sha256sum libproot.so libproot-loader.so libpr-cli.so > "$MODULE_OUT.tmp/aio-build-manifest.sha256")

@@ -1,0 +1,85 @@
+name: Build Android PRoot engine
+
+on:
+  workflow_call:
+    inputs:
+      tools_repository:
+        description: Repository containing AIO-GPano and the PRoot build tools
+        required: false
+        type: string
+        default: tri170391/personal-apps
+      tools_ref:
+        description: Git ref of the tools repository to build
+        required: false
+        type: string
+        default: main
+      artifact_name:
+        description: Name of the uploaded PRoot engine artifact
+        required: false
+        type: string
+        default: gpano-proot-engine
+  workflow_dispatch:
+    inputs:
+      tools_repository:
+        description: Repository containing AIO-GPano and the PRoot build tools
+        required: false
+        type: string
+        default: tri170391/personal-apps
+      tools_ref:
+        description: Git ref to build; empty uses the current commit
+        required: false
+        type: string
+        default: ''
+      artifact_name:
+        description: Name of the uploaded PRoot engine artifact
+        required: false
+        type: string
+        default: gpano-proot-engine
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    name: Build Android PRoot engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout GPano build tools
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.tools_repository || github.repository }}
+          ref: ${{ inputs.tools_ref || github.sha }}
+
+      - name: Restore PRoot engine cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            AIO-GPano/vendor/oonid-pr/android/proot-engine
+            AIO-GPano/runtime/proot/engine-build-manifest.txt
+            AIO-GPano/runtime/proot/engine-build-manifest.sha256
+          key: gpano-engine-${{ hashFiles('AIO-GPano/runtime/proot/engine.lock', 'AIO-GPano/runtime/proot/build-proot-engine.sh', 'AIO-GPano/runtime/proot/patch-upstream-engine.py') }}
+
+      - name: Install native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential git python3 make curl unzip file binutils \
+            pkg-config cmake clang lld libssl-dev ca-certificates
+
+      - name: Install Rust for Android ARM64
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Build PRoot engine module
+        working-directory: AIO-GPano
+        run: bash runtime/proot/build-proot-engine.sh
+
+      - name: Upload PRoot engine artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: AIO-GPano/vendor/oonid-pr/android/proot-engine
+          if-no-files-found: error
+          retention-days: 7

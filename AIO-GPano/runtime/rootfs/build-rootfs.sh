@@ -7,7 +7,7 @@ IMAGE="aio-gpano-rootfs:trixie-arm64"
 OUT="$PROJECT/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin"
 MANIFEST="$OUT.manifest"
 
-command -v docker >/dev/null || { echo '[ERROR] Docker CLI is unavailable inside WSL2.' >&2; exit 1; }
+command -v docker >/dev/null || { echo '[ERROR] Docker CLI is unavailable in this build environment.' >&2; exit 1; }
 
 fingerprint() {
   (cd "$HERE" && sha256sum Dockerfile template.pto smoke-test.sh build-rootfs.sh) | sha256sum | awk '{print $1}'
@@ -20,9 +20,9 @@ if [[ "$FORCE" != "--force" && -s "$OUT" && -s "$OUT.sha256" && -s "$MANIFEST" ]
   exit 0
 fi
 
-# All source context, container export and compression work happen on WSL's
-# Linux filesystem. Only the final rootfs archive and its metadata are copied
-# back into the Windows project. Docker's own layer cache remains persistent.
+# All source context, container export and compression work happen inside a
+# disposable Linux workspace. Only the final rootfs archive and its metadata
+# are copied back into the project.
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/aio-gpano-rootfs.XXXXXX")"
 CONTAINER_ID=""
 cleanup() {
@@ -40,7 +40,7 @@ CONTEXT="$WORK/context"
 mkdir -p "$CONTEXT"
 cp "$HERE/Dockerfile" "$HERE/template.pto" "$HERE/smoke-test.sh" "$CONTEXT/"
 
-echo '[ROOTFS] Building Debian Trixie ARM64 image from temporary WSL workspace…'
+echo '[ROOTFS] Building Debian Trixie ARM64 image from a temporary build workspace…'
 docker buildx build --platform linux/arm64 --load -t "$IMAGE" "$CONTEXT"
 CONTAINER_ID="$(docker create --platform linux/arm64 "$IMAGE")"
 docker export "$CONTAINER_ID" -o "$WORK/rootfs-docker-export.tar"
@@ -50,7 +50,7 @@ CONTAINER_ID=""
 # Android's untrusted-app SELinux policy forbids creating hard links, even
 # inside the app's private data directory. Docker export preserves Debian's
 # hard-linked files as tar hard-link entries; Android toybox tar then fails
-# with EACCES while extracting them. Extract in WSL (where hard links work),
+# with EACCES while extracting them. Extract on Linux (where hard links work),
 # then repack with GNU tar --hard-dereference so each link becomes an
 # independent regular file. Symbolic links are deliberately preserved.
 mkdir -p "$WORK/rootfs"
