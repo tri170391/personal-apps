@@ -65,12 +65,20 @@ fi
 
 # Convert public GitHub SSH submodule URLs to HTTPS; no SSH key/token needed.
 ensure_git_url_rewrite() {
-  local instead_of="$1"
-  git config --global --add url."https://github.com/".insteadOf "$instead_of" 2>/dev/null || true
+  local target="$1"
+  local instead_of="$2"
+  git config --global --add url."$target".insteadOf "$instead_of" 2>/dev/null || true
 }
-ensure_git_url_rewrite 'git@github.com:'
-ensure_git_url_rewrite 'ssh://git@github.com/'
-ensure_git_url_rewrite 'git://github.com/'
+ensure_git_url_rewrite 'https://github.com/' 'git@github.com:'
+ensure_git_url_rewrite 'https://github.com/' 'ssh://git@github.com/'
+ensure_git_url_rewrite 'https://github.com/' 'git://github.com/'
+
+# The upstream musl submodule URL is not consistently reachable from hosted CI
+# runners. Use a mirror only in CI; the submodule commit remains pinned by the
+# parent repository, so Git still verifies the exact required tree.
+if [[ "${CI:-}" == "true" ]]; then
+  ensure_git_url_rewrite 'https://github.com/ifduyue/musl.git' 'https://git.musl-libc.org/git/musl'
+fi
 
 echo '[ENGINE] Fetching recursive submodules shallowly (4 jobs)…'
 git -C "$VENDOR" submodule sync --recursive
