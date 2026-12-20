@@ -62,6 +62,7 @@ runs:
         rclone lsf "gdrive:$parent" --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID"
         link="$(rclone link "gdrive:$DESTINATION" --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID")"
         test -n "$link"
+        echo "Public Drive link: $link"
         printf 'link=%s\n' "$link" >> "$GITHUB_OUTPUT"
         {
           echo "### Google Drive artifact"
