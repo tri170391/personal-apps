@@ -153,12 +153,13 @@ jobs:
 
       - name: Prepare release signing material
         env:
-          KEYSTORE_BASE64: ${{ secrets.GPANO_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.GPANO_KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.GPANO_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.GPANO_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.GPANO_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.GPANO_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.GPANO_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "Release signing secrets GPANO_KEYSTORE_BASE64, GPANO_KEYSTORE_PASSWORD and GPANO_KEY_PASSWORD are required." >&2
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "Release signing secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD are required (GPANO_* equivalents are also accepted)." >&2
             exit 1
           fi
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
@@ -168,9 +169,9 @@ jobs:
       - name: Build signed release APK
         working-directory: AIO-GPano
         env:
-          GPANO_KEYSTORE_PASSWORD: ${{ secrets.GPANO_KEYSTORE_PASSWORD }}
-          GPANO_KEY_ALIAS: gpano-release
-          GPANO_KEY_PASSWORD: ${{ secrets.GPANO_KEY_PASSWORD }}
+          GPANO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.GPANO_KEYSTORE_PASSWORD }}
+          GPANO_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.GPANO_KEY_ALIAS || 'gpano-release' }}
+          GPANO_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.GPANO_KEY_PASSWORD }}
         run: gradle assembleRelease --stacktrace
 
       - name: Read app version
