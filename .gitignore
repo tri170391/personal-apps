@@ -1,0 +1,21 @@
+# Workspace-only material — private workspace files, not app code.
+/COMMON_RULES.md
+/parent-uplink-measurement/
+/EXTERNAL_LINKS.md
+/AGENTS.md
+
+# Build/runtime artifacts and secrets.
+node_modules/
+dist/
+build/
+out/
+coverage/
+*.log
+.env
+.env.*
+*.pem
+*.key
+*.sqlite
+*.sqlite3
+*.db
+.DS_Store
