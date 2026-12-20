@@ -1,0 +1,5 @@
+p f2 w10606 h6216 v215 k0 E-2.19265 R0 S1363,9196,0,6216 n"TIFF_m c:LZW r:CROP"
+m i0
+i w8256 h6192 f3 v167.358275161193 Ra0 Rb0 Rc0 Rd0 Re0 Eev-2.19264514243589 Er1 Eb1 r0 p0 y0 TrX0 TrY0 TrZ0 Tpy0 Tpp0 j0 a0 b0 c0 d0 e0 g0 t0 Va1 Vb0 Vc0 Vd0 Vx0 Vy0 Vm5 n"input.tif"
+#hugin_outputImageType jpg
+#hugin_outputJPEGQuality 90

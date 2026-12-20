@@ -1,0 +1,203 @@
+name: Build AIO GPano Android APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "AIO-GPano/**"
+      - ".github/workflows/gpano-android.yml"
+  pull_request:
+    paths:
+      - "AIO-GPano/**"
+      - ".github/workflows/gpano-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpano-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rootfs:
+    name: Build Debian ARM64 rootfs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Restore rootfs cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
+            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
+            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
+          key: gpano-rootfs-${{ hashFiles('AIO-GPano/runtime/rootfs/Dockerfile', 'AIO-GPano/runtime/rootfs/template.pto', 'AIO-GPano/runtime/rootfs/smoke-test.sh', 'AIO-GPano/runtime/rootfs/build-rootfs.sh') }}
+
+      - name: Set up QEMU for arm64 containers
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Debian rootfs
+        working-directory: AIO-GPano
+        run: bash runtime/rootfs/build-rootfs.sh
+
+      - name: Upload rootfs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpano-rootfs
+          path: |
+            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
+            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
+            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
+          if-no-files-found: error
+          retention-days: 7
+
+  engine:
+    name: Build Android PRoot engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Restore PRoot engine cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            AIO-GPano/vendor/oonid-pr/android/proot-engine
+            AIO-GPano/runtime/proot/engine-build-manifest.txt
+            AIO-GPano/runtime/proot/engine-build-manifest.sha256
+          key: gpano-engine-${{ hashFiles('AIO-GPano/runtime/proot/engine.lock', 'AIO-GPano/runtime/proot/build-proot-engine.sh', 'AIO-GPano/runtime/proot/patch-upstream-engine.py') }}
+
+      - name: Install native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential git python3 make curl unzip file binutils \
+            pkg-config cmake clang lld libssl-dev ca-certificates
+
+      - name: Install Rust for Android ARM64
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Build PRoot engine module
+        working-directory: AIO-GPano
+        run: bash runtime/proot/build-proot-engine.sh
+
+      - name: Upload PRoot engine artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpano-engine
+          path: AIO-GPano/vendor/oonid-pr/android/proot-engine
+          if-no-files-found: error
+          retention-days: 7
+
+  apk:
+    name: Build Android APKs
+    needs: [ rootfs, engine ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Debian rootfs
+        uses: actions/download-artifact@v4
+        with:
+          name: gpano-rootfs
+          path: AIO-GPano/app/src/main/assets/runtime
+
+      - name: Download PRoot engine
+        uses: actions/download-artifact@v4
+        with:
+          name: gpano-engine
+          path: AIO-GPano/vendor/oonid-pr/android/proot-engine
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+            ndk;27.0.12077973
+            cmake;3.22.1
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Prepare optional release signing material
+        env:
+          KEYSTORE_BASE64: ${{ secrets.GPANO_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            chmod 600 "$RUNNER_TEMP/release.keystore"
+            echo "GPANO_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          else
+            echo "Release keystore secret not configured; release APK will be unsigned."
+          fi
+
+      - name: Build debug and release APKs
+        working-directory: AIO-GPano
+        env:
+          GPANO_KEYSTORE_PASSWORD: ${{ secrets.GPANO_KEYSTORE_PASSWORD }}
+          GPANO_KEY_ALIAS: gpano-release
+          GPANO_KEY_PASSWORD: ${{ secrets.GPANO_KEY_PASSWORD }}
+        run: gradle assembleDebug assembleRelease --stacktrace
+
+      - name: Read app version
+        id: app-version
+        working-directory: AIO-GPano
+        run: |
+          version="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "AIO GPano version: $version"
+
+      - name: Stage and verify APKs
+        working-directory: AIO-GPano
+        run: |
+          version="${{ steps.app-version.outputs.version }}"
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/AIO-GPano-${version}-debug.apk"
+
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk "dist/AIO-GPano-${version}-release.apk"
+          elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/AIO-GPano-${version}-release-unsigned.apk"
+          else
+            echo "Neither signed nor unsigned release APK was produced." >&2
+            exit 1
+          fi
+
+          apksigner="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          "${apksigner}" verify --verbose --print-certs "dist/AIO-GPano-${version}-debug.apk"
+          if [ -f "dist/AIO-GPano-${version}-release.apk" ]; then
+            "${apksigner}" verify --verbose --print-certs "dist/AIO-GPano-${version}-release.apk"
+          fi
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh dist
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AIO-GPano-${{ steps.app-version.outputs.version }}-apks
+          path: AIO-GPano/dist/
+          if-no-files-found: error
+          retention-days: 14

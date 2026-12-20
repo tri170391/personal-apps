@@ -1,0 +1,4 @@
+# The first build resolves main and records the exact commit; retain that commit for reproducible builds.
+repository=https://github.com/oonid/pr.git
+ref=main
+commit=6224df78ca868a19a5867500f759ce95dd40016c

@@ -1,0 +1,26 @@
+# IDE and Gradle caches
+.gradle/
+.build/
+.idea/
+local.properties
+**/build/
+
+# Generated runtime work/intermediates (not the ready-to-bundle runtime payloads)
+runtime/work/
+runtime/dist/
+
+# Debug/release APK outputs
+dist/*.apk
+
+# Upstream source checkout is retained locally and included by package-source.ps1; exclude Git metadata only.
+/vendor/oonid-pr/.git/
+/vendor/oonid-pr/**/.git/
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Private Android release signing material
+/keystore.properties
+/release-keystore.jks
+/release-keystore.jks.*
