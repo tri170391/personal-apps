@@ -44,7 +44,7 @@ exiftool/
   exiftool_files/
 ```
 
-`runtime/runtime.json` in the repository is a placeholder. The release workflow replaces its file ID, SHA-256 and size in the built app package. A locally built app with the placeholder manifest cannot download a runtime. Dependency versions are pinned to Hugin 2026.0.0 and ExifTool 13.59.
+`runtime/runtime.json` in the repository is a placeholder. The release workflow replaces its file ID, SHA-256 and size in the built app package. A locally built app with the placeholder manifest cannot download a runtime. Dependency versions are pinned to Hugin 2026.0.0 and ExifTool 13.69.
 
 ## GitHub Actions
 

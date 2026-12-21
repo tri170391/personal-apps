@@ -5,7 +5,7 @@ GPano Windows downloads its processing runtime from DSH-artifacts on first run. 
 The runtime archive contains unmodified upstream distributions pinned by the CI workflow:
 
 - **Hugin 2026.0.0** — installed from the official Windows MSI. Upstream project: <https://hugin.sourceforge.io/>. The extracted distribution retains its upstream license and documentation files.
-- **ExifTool 13.59** — the official 64-bit Windows distribution, including `exiftool_files`. Upstream project: <https://exiftool.org/>. The extracted distribution retains its upstream documentation and license files.
+- **ExifTool 13.69** — the official 64-bit Windows distribution, including `exiftool_files`. Upstream project: <https://exiftool.org/>. The extracted distribution retains its upstream documentation and license files.
 
 When updating either dependency, update `runtime/runtime.json` and `scripts/download_deps.ps1` together, then verify the licenses and notices carried by the downloaded runtime before publishing it.
 

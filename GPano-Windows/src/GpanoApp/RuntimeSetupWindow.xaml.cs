@@ -8,7 +8,7 @@ public partial class RuntimeSetupWindow : Window
     private CancellationTokenSource? _cts;
     private bool _closing;
 
-    public RuntimeSetupWindow(RuntimeManager runtime)
+    internal RuntimeSetupWindow(RuntimeManager runtime)
     {
         _runtime = runtime;
         InitializeComponent();

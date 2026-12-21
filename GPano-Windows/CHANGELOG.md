@@ -13,6 +13,7 @@
 - Runtime and application artifacts are separate from AIO-GPano Android, with distinct workflow, Drive paths, versions and runtime layout.
 - Source is maintained in the GitHub repository. Source ZIPs are no longer produced.
 - Documentation now describes the CI release path and first-run runtime setup.
+- ExifTool runtime pin updated to 13.69 after the previously pinned 13.59 Windows ZIP was removed from SourceForge.
 
 ### Removed
 - `build_windows.bat`, `package_zip.bat`, `setup_deps.bat` and the local publish/package/stage PowerShell helpers.

@@ -87,10 +87,10 @@ try {
     }
 
     # Fixed, known official ExifTool release. Do not auto-discover latest.
-    $exifVersion = '13.59'
+    $exifVersion = '13.69'
     $exifFileName = "exiftool-${exifVersion}_64.zip"
     $exifUrl = "https://sourceforge.net/projects/exiftool/files/$exifFileName/download"
-    $expectedExifHash = '44b512b25af500724ba579d0a53c8fc5851628b692dd5e5d94ae4a15c2cba9ec'
+    $expectedExifHash = '76a88a7bc13b0235b2d01f633cfb7964536ea9fe0dbafc2382a382b7d52d1c04'
     $exifTarget = Join-Path $Runtime 'exiftool'
     $stagedExif = Join-Path $exifTarget 'exiftool.exe'
     $actualExifHash = $null

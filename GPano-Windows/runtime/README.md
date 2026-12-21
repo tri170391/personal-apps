@@ -20,6 +20,6 @@ when the manifest SHA-256 matches. Processing is offline after installation.
 the file ID and checksum in the built app package. A locally built app with the
 placeholder manifest cannot download a runtime.
 
-The dependency versions are pinned to Hugin 2026.0.0 and ExifTool 13.59. Update
+The dependency versions are pinned to Hugin 2026.0.0 and ExifTool 13.69. Update
 them deliberately as a tested set in both `runtime.json` and
 `scripts/download_deps.ps1`; do not switch to moving latest URLs.
