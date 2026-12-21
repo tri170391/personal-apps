@@ -1,11 +1,11 @@
-name: Build PureHTML IPA
+name: Build PureHTML iOS IPA
 
 on:
   push:
     branches: [ main ]
     paths:
-      - "purehtml/**"
-      - ".github/workflows/purehtml-build.yml"
+      - "purehtml-ios/**"
+      - ".github/workflows/purehtml-ios-build.yml"
   workflow_dispatch:
 
 jobs:
@@ -13,7 +13,7 @@ jobs:
     runs-on: macos-latest
     defaults:
       run:
-        working-directory: purehtml
+        working-directory: purehtml-ios
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -71,8 +71,8 @@ jobs:
 
       - name: Build unsigned app
         run: |
-          xcodebuild -project PureHTML.xcodeproj \
-            -scheme PureHTML \
+          xcodebuild -project PureHTMLiOS.xcodeproj \
+            -scheme PureHTMLiOS \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
@@ -83,19 +83,19 @@ jobs:
       - name: Package IPA
         run: |
           mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/PureHTML.app Payload/
-          zip -r PureHTML.ipa Payload
+          cp -r build/Build/Products/Release-iphoneos/PureHTMLiOS.app Payload/
+          zip -r PureHTML-iOS.ipa Payload
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PureHTML-IPA
-          path: purehtml/PureHTML.ipa
+          name: PureHTML-iOS-IPA
+          path: purehtml-ios/PureHTML-iOS.ipa
 
       - name: Upload IPA to DSH-artifacts
         uses: ./.github/actions/upload-to-drive
         with:
-          source: purehtml/PureHTML.ipa
-          destination: PureHTML/PureHTML.ipa
+          source: purehtml-ios/PureHTML-iOS.ipa
+          destination: PureHTML/PureHTML-iOS.ipa
           rclone_config_b64: ${{ secrets.RCLONE_CONFIG_B64 }}
           folder_id: ${{ secrets.GDRIVE_ARTIFACTS_FOLDER_ID }}

@@ -1,8 +1,8 @@
-name: PureHTML
+name: PureHTMLiOS
 options:
   bundleIdPrefix: com.local
 targets:
-  PureHTML:
+  PureHTMLiOS:
     type: application
     platform: iOS
     deploymentTarget: "16.0"
@@ -14,7 +14,7 @@ targets:
     info:
       path: Generated-Info.plist
       properties:
-        CFBundleDisplayName: PureHTML
+        CFBundleDisplayName: PureHTML iOS
         CFBundleShortVersionString: "1.0"
         CFBundleVersion: "1"
         UIStatusBarStyle: UIStatusBarStyleLightContent
@@ -40,7 +40,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.local.purehtml
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "5"
+        CURRENT_PROJECT_VERSION: "6"
         GENERATE_INFOPLIST_FILE: "YES"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: "NO"

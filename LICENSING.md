@@ -6,7 +6,7 @@ for the full license text.
 
 | Project | License | Notes |
 |---|---|---|
-| `purehtml/` | GPL-3.0-or-later | iOS WebKit viewer; no bundled third-party libraries |
+| `purehtml-ios/` | GPL-3.0-or-later | iOS WebKit viewer; no bundled third-party libraries |
 | `purehtml-android/` | GPL-3.0-or-later | AndroidX/Kotlin dependencies are Apache-2.0; see its notices |
 | `AIO-GPano/` | GPL-3.0-or-later | Original code is GPL; bundled/runtime PRoot, pr-cli, and Debian rootfs components retain their own licenses |
 

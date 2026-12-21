@@ -1,4 +1,4 @@
-# PureHTML (iOS)
+# PureHTML for iOS
 
 A lightweight full-screen WebKit viewer for single-file interactive HTML artifacts
 (inline JS, Canvas/WebGL, Web Audio, and external CDNs such as Tailwind, React, or
@@ -16,8 +16,8 @@ Three.js).
 
 ## Build
 
-Pushes touching `purehtml/` trigger the `Build PureHTML IPA` workflow. Download the
-`PureHTML-IPA` artifact from the run and sideload `PureHTML.ipa` (e.g. via SideStore).
+Pushes touching `purehtml-ios/` trigger the `Build PureHTML iOS IPA` workflow. Download the
+`PureHTML-iOS-IPA` artifact from the run and sideload `PureHTML-iOS.ipa` (e.g. via SideStore).
 Uninstall the previous `com.local.purehtml` app before installing a new build so iOS
 clears cached screen-size flags.
 

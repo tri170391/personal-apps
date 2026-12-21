@@ -234,7 +234,7 @@ struct WelcomeView: View {
                 }
                 .padding(.bottom, 26)
 
-                Text("PureHTML")
+                Text("PureHTML iOS")
                     .font(.system(size: 34, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
 
