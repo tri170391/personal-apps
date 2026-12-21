@@ -1,10 +1,10 @@
-name: Build AIO GPano Debian rootfs
+name: Build GPano Android Debian rootfs
 
 on:
   workflow_call:
     inputs:
       tools_repository:
-        description: Repository containing AIO-GPano and the runtime build tools
+        description: Repository containing GPano-Android and the runtime build tools
         required: false
         type: string
         default: tri170391/personal-apps
@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       tools_repository:
-        description: Repository containing AIO-GPano and the runtime build tools
+        description: Repository containing GPano-Android and the runtime build tools
         required: false
         type: string
         default: tri170391/personal-apps
@@ -55,10 +55,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
-          key: gpano-rootfs-${{ hashFiles('AIO-GPano/runtime/rootfs/Dockerfile', 'AIO-GPano/runtime/rootfs/template.pto', 'AIO-GPano/runtime/rootfs/smoke-test.sh', 'AIO-GPano/runtime/rootfs/build-rootfs.sh', 'AIO-GPano/runtime/rootfs/test/**') }}
+            GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
+            GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
+            GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
+          key: gpano-rootfs-${{ hashFiles('GPano-Android/runtime/rootfs/Dockerfile', 'GPano-Android/runtime/rootfs/template.pto', 'GPano-Android/runtime/rootfs/smoke-test.sh', 'GPano-Android/runtime/rootfs/build-rootfs.sh', 'GPano-Android/runtime/rootfs/test/**') }}
 
       - name: Set up QEMU for arm64 containers
         uses: docker/setup-qemu-action@v3
@@ -67,7 +67,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build Debian rootfs
-        working-directory: AIO-GPano
+        working-directory: GPano-Android
         run: bash runtime/rootfs/build-rootfs.sh
 
       - name: Upload rootfs artifact
@@ -75,8 +75,8 @@ jobs:
         with:
           name: ${{ inputs.artifact_name }}
           path: |
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
+            GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
+            GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
+            GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
           if-no-files-found: error
           retention-days: 7

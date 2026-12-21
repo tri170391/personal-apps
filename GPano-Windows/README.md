@@ -4,7 +4,7 @@
 
 GPano Windows is a standalone Windows desktop frontend for the single-photo Hugin GPano remapping workflow. It uses the full `hugin_executor` pipeline, produces the final JPEG directly from Hugin, and does not invoke WSL, Bash or a terminal UI. CPU-only processing; GPU acceleration is not used.
 
-This project is separate from the AIO-GPano Android application. It has its own Windows version, workflow, release artifact and processing runtime; it does not use AIO-GPano's Debian/PRoot rootfs.
+This project is separate from the GPano Android application. It has its own Windows version, workflow, release artifact and processing runtime; it does not use GPano-Android's Debian/PRoot rootfs.
 
 ## Current functionality
 

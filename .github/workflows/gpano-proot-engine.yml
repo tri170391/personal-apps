@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       tools_repository:
-        description: Repository containing AIO-GPano and the PRoot build tools
+        description: Repository containing GPano-Android and the PRoot build tools
         required: false
         type: string
         default: tri170391/personal-apps
@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       tools_repository:
-        description: Repository containing AIO-GPano and the PRoot build tools
+        description: Repository containing GPano-Android and the PRoot build tools
         required: false
         type: string
         default: tri170391/personal-apps
@@ -55,10 +55,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            AIO-GPano/vendor/oonid-pr/android/proot-engine
-            AIO-GPano/runtime/proot/engine-build-manifest.txt
-            AIO-GPano/runtime/proot/engine-build-manifest.sha256
-          key: gpano-engine-${{ hashFiles('AIO-GPano/runtime/proot/engine.lock', 'AIO-GPano/runtime/proot/build-proot-engine.sh', 'AIO-GPano/runtime/proot/patch-upstream-engine.py') }}
+            GPano-Android/vendor/oonid-pr/android/proot-engine
+            GPano-Android/runtime/proot/engine-build-manifest.txt
+            GPano-Android/runtime/proot/engine-build-manifest.sha256
+          key: gpano-engine-${{ hashFiles('GPano-Android/runtime/proot/engine.lock', 'GPano-Android/runtime/proot/build-proot-engine.sh', 'GPano-Android/runtime/proot/patch-upstream-engine.py') }}
 
       - name: Install native build prerequisites
         run: |
@@ -73,13 +73,13 @@ jobs:
           targets: aarch64-linux-android
 
       - name: Build PRoot engine module
-        working-directory: AIO-GPano
+        working-directory: GPano-Android
         run: bash runtime/proot/build-proot-engine.sh
 
       - name: Upload PRoot engine artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact_name }}
-          path: AIO-GPano/vendor/oonid-pr/android/proot-engine
+          path: GPano-Android/vendor/oonid-pr/android/proot-engine
           if-no-files-found: error
           retention-days: 7

@@ -1,6 +1,6 @@
 # Android PRoot engine integration
 
-AIO GPano consumes the reusable Android library from [oonid/pr](https://github.com/oonid/pr), rather than compiling or maintaining a separate PRoot implementation.
+GPano Android consumes the reusable Android library from [oonid/pr](https://github.com/oonid/pr), rather than compiling or maintaining a separate PRoot implementation.
 
 ## Integration model
 
@@ -8,13 +8,13 @@ AIO GPano consumes the reusable Android library from [oonid/pr](https://github.c
 - The upstream module supplies `ProotHost`, `ProotLauncher`, the JNI PTY bridge, and the native-library packaging layout.
 - `scripts/build.sh --arch=arm64` builds the Android PRoot executable and loader with the upstream-pinned NDK r27c.
 - `scripts/build-pr-cli.sh` builds the ARM64 Android `pr-cli` executable and stages `libpr-cli.so` in the engine module's `jniLibs` directory.
-- AIO's small patch adapts the upstream Android library module to this project's AGP 8.7.3, Kotlin 2.0.21 and compileSdk 35. The patch fails closed if the upstream build file changes unexpectedly.
+- GPano Android's small patch adapts the upstream Android library module to this project's AGP 8.7.3, Kotlin 2.0.21 and compileSdk 35. The patch fails closed if the upstream build file changes unexpectedly.
 
-The upstream library API is consumed directly. AIO implements `ProotHost` with its own `filesDir/usr`, `filesDir/home`, package name and cache directory. It places the prebuilt Debian rootfs at:
+The upstream library API is consumed directly. GPano Android implements `ProotHost` with its own `filesDir/usr`, `filesDir/home`, package name and cache directory. It places the prebuilt Debian rootfs at:
 
 `$APP_PREFIX/var/lib/pr/installed-rootfs/aio-gpano`
 
-The upstream `pr-cli` expects that installed-rootfs layout. AIO creates `filesDir/usr/bin/pr-cli` as a symlink to the packaged `nativeLibraryDir/libpr-cli.so`; the engine then launches `pr-cli login aio-gpano -- ...`. The PRoot executable and loader are discovered by the upstream launcher from the executable's native-library directory.
+The upstream `pr-cli` expects that installed-rootfs layout. GPano Android creates `filesDir/usr/bin/pr-cli` as a symlink to the packaged `nativeLibraryDir/libpr-cli.so`; the engine then launches `pr-cli login aio-gpano -- ...`. The PRoot executable and loader are discovered by the upstream launcher from the executable's native-library directory.
 
 ## Android security detail
 
@@ -39,4 +39,4 @@ Other projects can call the reusable workflow directly; the workflow inputs sele
 
 ## Licensing
 
-The upstream repository is multi-licensed. Its Android library code and scripts are MIT; its PRoot implementation is GPL-2.0-or-later; `pr-cli` is GPL-3.0-or-later; and its vendored dependencies retain their own licenses. Retain the upstream license and notice files alongside the staged module for distribution; the full checkout is temporary. AIO GPano must retain required notices and make corresponding source available when distributing the GPL-covered binaries. This is a technical integration note, not legal advice.
+The upstream repository is multi-licensed. Its Android library code and scripts are MIT; its PRoot implementation is GPL-2.0-or-later; `pr-cli` is GPL-3.0-or-later; and its vendored dependencies retain their own licenses. Retain the upstream license and notice files alongside the staged module for distribution; the full checkout is temporary. GPano Android must retain required notices and make corresponding source available when distributing the GPL-covered binaries. This is a technical integration note, not legal advice.

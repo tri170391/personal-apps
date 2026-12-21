@@ -1,6 +1,6 @@
-# AIO GPano source availability
+# GPano Android source availability
 
-AIO GPano's original source is in this repository under GPL-3.0-or-later. The
+GPano Android's original source is in this repository under GPL-3.0-or-later. The
 following third-party components must also be accounted for when distributing
 the APK or runtime archive.
 
@@ -37,4 +37,4 @@ manifest.
 When distributing GPL/LGPL-covered binaries, retain the applicable notices and
 make the corresponding source available as required by those licenses. Do not
 represent the bundled third-party components as GPL-3.0-only or as MIT simply
-because AIO's original source is GPL-3.0-or-later.
+because GPano Android's original source is GPL-3.0-or-later.

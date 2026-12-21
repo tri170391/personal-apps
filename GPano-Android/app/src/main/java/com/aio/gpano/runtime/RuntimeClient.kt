@@ -11,7 +11,7 @@ object RuntimeClient {
             if (stdout.isNotBlank()) append(stdout.trim())
             if (stderr.isNotBlank()) { if (isNotEmpty()) append('\n'); append(stderr.trim()) }
             internalError?.let { if (isNotEmpty()) append('\n'); append(it) }
-            if (isEmpty()) append("AIO runtime command exited with code $exitCode")
+            if (isEmpty()) append("GPano Android runtime command exited with code $exitCode")
         }
     }
 

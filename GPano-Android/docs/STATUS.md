@@ -1,8 +1,8 @@
-# AIO GPano status
+# GPano Android status
 
 ## Project identity
 
-- App label: **AIO GPano**
+- App label: **GPano Android**
 - Android application ID: **`com.aio.gpano`**
 - Target ABI: **`arm64-v8a`**
 - Independent project; existing GPano v1.1.29 is not modified.
@@ -18,7 +18,7 @@
 
 ## Implemented in source
 
-- New Android application identity and Compose panorama-processing UI ported from GPano Android 1.1.29.
+- Android application identity and Compose panorama-processing UI ported from the original GPano Android 1.1.29.
 - Batch TIFF selection, preparation, worker/thread controls, progress/ETA, activity logs, dual previews, cancellation, and non-empty final JPEG checks.
 - Runtime adapter replacing Termux RUN_COMMAND with the Debian/PRoot command session.
 - Shared-storage input access through the engine's `/storage` bind; app-private output staging followed by SAF/MediaStore publication.
@@ -71,3 +71,4 @@ GitHub Actions has built the Debian rootfs, the pinned PRoot engine and the sign
 - v0.2.16 trimmed the runtime rootfs and added a functional `hugin_executor` JPEG/GPano test to CI.
 - v0.2.17 removed Python runtime files, unused Hugin tools/libraries and unused WX libraries, reducing the compressed rootfs to about 77 MiB.
 - v0.2.18 moved the rootfs out of the APK into a versioned public DSH-artifacts Drive download; the APK now embeds only the runtime manifest.
+- v0.2.19 renamed the app and repository folder to GPano Android / GPano-Android while keeping application ID `com.aio.gpano` and internal runtime paths unchanged.

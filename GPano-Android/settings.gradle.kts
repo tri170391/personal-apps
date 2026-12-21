@@ -3,7 +3,7 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories { google(); mavenCentral() }
 }
-rootProject.name = "AIO-GPano"
+rootProject.name = "GPano-Android"
 include(":app")
 val prootEngineDir = file("vendor/oonid-pr/android/proot-engine")
 if (!prootEngineDir.isDirectory) {

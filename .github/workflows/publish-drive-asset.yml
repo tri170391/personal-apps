@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: App folder under DSH-artifacts (for example PureHTML or AIO-GPano)
+        description: App folder under DSH-artifacts (for example PureHTML or GPano-Android)
         required: true
         type: string
       asset_path:

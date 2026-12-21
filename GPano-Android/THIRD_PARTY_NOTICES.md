@@ -1,6 +1,6 @@
-# AIO GPano third-party notices
+# GPano Android third-party notices
 
-Original AIO GPano source is licensed under **GPL-3.0-or-later**; see
+Original GPano Android source is licensed under **GPL-3.0-or-later**; see
 [LICENSE](LICENSE).
 
 This repository does not relicense the third-party components it builds with or
@@ -8,7 +8,7 @@ distributes. Their licenses remain in force.
 
 ## PRoot / pr-cli
 
-AIO GPano integrates the `:proot-engine` Android library from
+GPano Android integrates the `:proot-engine` Android library from
 [`oonid/pr`](https://github.com/oonid/pr), pinned at commit
 `6224df78ca868a19a5867500f759ce95dd40016c` in
 [`runtime/proot/engine.lock`](runtime/proot/engine.lock).

@@ -111,7 +111,7 @@ private fun RootScreen() {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     var gate by remember { mutableStateOf(Gate.CHECKING) }
-    var message by remember { mutableStateOf("Checking AIO runtime…") }
+    var message by remember { mutableStateOf("Checking GPano Android runtime…") }
     var detail by remember { mutableStateOf("") }
     var errorDialogDetails by remember { mutableStateOf<String?>(null) }
     var setupBusy by remember { mutableStateOf(false) }
@@ -159,12 +159,12 @@ private fun RootScreen() {
         scope.launch {
             setupBusy = true
             gate = Gate.INSTALLING
-            message = "Preparing AIO Debian runtime…"
+            message = "Preparing GPano Android Debian runtime…"
             try {
                 if (context.checkSelfPermission(mediaPermission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     gate = Gate.MEDIA_PERMISSION
                     message = "Image access is required"
-                    detail = "Allow image access so AIO GPano can read selected TIFFs and publish JPEGs."
+                    detail = "Allow image access so GPano Android can read selected TIFFs and publish JPEGs."
                     return@launch
                 }
                 val runtime = RuntimeManager(context)
@@ -186,21 +186,21 @@ private fun RootScreen() {
                       cp -f /opt/aio-gpano/template.pto "${'$'}HOME/.gpano/template.pto"
                     fi
                     echo GPANO_VERIFY_OK
-                """.trimIndent(), label = "AIO runtime verification", timeoutMs = 120000)
+                """.trimIndent(), label = "GPano Android runtime verification", timeoutMs = 120000)
                 detail = result.summary()
                 if (result.ok && result.stdout.contains("GPANO_VERIFY_OK")) {
                     gate = Gate.READY
-                    message = "AIO runtime ready"
+                    message = "GPano Android runtime ready"
                 } else {
                     gate = Gate.FAILED
-                    message = "AIO runtime verification failed"
-                    errorDialogDetails = "AIO backend verification failed\n\n${result.summary()}"
+                    message = "GPano Android runtime verification failed"
+                    errorDialogDetails = "GPano Android backend verification failed\n\n${result.summary()}"
                 }
             } catch (e: Exception) {
                 gate = Gate.FAILED
-                message = "Could not prepare AIO runtime"
+                message = "Could not prepare GPano Android runtime"
                 detail = e.stackTraceToString()
-                errorDialogDetails = "AIO runtime setup failed\n\n$detail"
+                errorDialogDetails = "GPano Android runtime setup failed\n\n$detail"
             } finally { setupBusy = false }
         }
     }
@@ -339,7 +339,7 @@ private fun RootScreen() {
         prepJob = scope.launch {
             try {
                 val batch = inputs.toList()
-                prepMessage = "Checking direct file access in AIO runtime…"
+                prepMessage = "Checking direct file access in GPano Android runtime…"
                 val checkScript = """
                     set -eu
                     for src in "${'$'}@"; do
@@ -462,7 +462,7 @@ private fun SetupScreen(
     Box(Modifier.fillMaxSize().background(Black).padding(24.dp), contentAlignment = Alignment.Center) {
         Column(Modifier.fillMaxWidth(.76f).background(Panel, RoundedCornerShape(18.dp)).padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            Text("AIO GPano", color = Color.White, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+            Text("GPano Android", color = Color.White, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
             Text("DEBIAN ARM64 · PROOT BACKEND", color = Teal, style = MaterialTheme.typography.labelLarge)
             Text(message, color = Color.White, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             if (busy || gate == Gate.CHECKING || gate == Gate.INSTALLING) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
@@ -787,16 +787,16 @@ private fun buildProcessJob(context: android.content.Context, item: InputItem, t
 
         case "${'$'}OUT" in
           "${outputDir}"|"/data/data/${packageName}/files/temp/output") ;;
-          *) echo "Rejected output path: not AIO temporary output storage"; exit 41 ;;
+          *) echo "Rejected output path: not GPano Android temporary output storage"; exit 41 ;;
         esac
         case "${'$'}TMPDIR" in
           "${tempDir}"|"/data/data/${packageName}/files/temp") ;;
-          *) echo "Rejected temporary path: not AIO private temp storage"; exit 41 ;;
+          *) echo "Rejected temporary path: not GPano Android private temp storage"; exit 41 ;;
         esac
         mkdir -p "${'$'}TMPDIR"
         mkdir -p "${'$'}OUT"
-        [ -d "${'$'}OUT" ] && [ -w "${'$'}OUT" ] || { echo "AIO output directory is not writable: ${'$'}OUT"; exit 41; }
-        [ -r "${'$'}SRC" ] || { echo "Cannot read input: ${'$'}SRC (check AIO runtime shared-storage permission)"; exit 41; }
+        [ -d "${'$'}OUT" ] && [ -w "${'$'}OUT" ] || { echo "GPano Android output directory is not writable: ${'$'}OUT"; exit 41; }
+        [ -r "${'$'}SRC" ] || { echo "Cannot read input: ${'$'}SRC (check GPano Android runtime shared-storage permission)"; exit 41; }
 
         ACTIVE_DIR="${'$'}{GPANO_ACTIVE_DIR:-${'$'}TMPDIR/active}"
         mkdir -p "${'$'}ACTIVE_DIR"
@@ -825,7 +825,7 @@ private fun buildProcessJob(context: android.content.Context, item: InputItem, t
           command -v "${'$'}tool" >/dev/null 2>&1 || { echo "Missing required command: ${'$'}tool"; exit 42; }
         done
 
-        echo "GPANO_DIAGNOSTICS: AIO source version=0.2.18"
+        echo "GPANO_DIAGNOSTICS: GPano Android source version=0.2.19"
         echo "GPANO_DIAGNOSTICS: input=${'$'}SRC"
         echo "GPANO_DIAGNOSTICS: output directory=${'$'}OUT"
         echo "GPANO_DIAGNOSTICS: hugin_executor=$(command -v hugin_executor)"

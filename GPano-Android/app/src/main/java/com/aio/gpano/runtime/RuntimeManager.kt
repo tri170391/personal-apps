@@ -92,7 +92,7 @@ class RuntimeManager(private val context: Context) {
     }
 
     suspend fun install(onLog: (String) -> Unit) = withContext(Dispatchers.IO) {
-        check(android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a")) { "AIO GPano currently supports arm64-v8a only." }
+        check(android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a")) { "GPano Android currently supports arm64-v8a only." }
         check(prootNative.isFile && loaderNative.isFile && prCliNative.isFile) {
             "The bundled PRoot engine payload is incomplete. Rebuild the APK with the engine native binaries."
         }
@@ -170,7 +170,7 @@ class RuntimeManager(private val context: Context) {
         connection.connectTimeout = 30_000
         connection.readTimeout = 60_000
         connection.instanceFollowRedirects = true
-        connection.setRequestProperty("User-Agent", "AIO-GPano")
+        connection.setRequestProperty("User-Agent", "GPano-Android")
         try {
             val code = connection.responseCode
             if (code !in 200..299) {
@@ -351,7 +351,7 @@ class RuntimeManager(private val context: Context) {
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     suspend fun smokeTest(onLog: (String) -> Unit): Int = withContext(Dispatchers.IO) {
-        check(isInstalled()) { "Debian image is not installed. Reopen AIO GPano to prepare it." }
+        check(isInstalled()) { "Debian image is not installed. Reopen GPano Android to prepare it." }
         check(prCliNative.isFile && prootNative.isFile && loaderNative.isFile) { "Bundled PRoot engine files are missing." }
         onLog("Launching Debian through oonid/pr ProotLauncher…")
         runGuestCommand("/opt/aio-gpano/smoke-test.sh") { line -> onLog(line) }

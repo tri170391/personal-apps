@@ -1,17 +1,17 @@
-name: Build AIO GPano signed release
+name: Build GPano Android signed release
 
 on:
   push:
     branches: [ main ]
     paths:
-      - "AIO-GPano/app/**"
-      - "AIO-GPano/build.gradle.kts"
-      - "AIO-GPano/settings.gradle.kts"
-      - "AIO-GPano/gradle.properties"
-      - "AIO-GPano/runtime/rootfs/**"
-      - "AIO-GPano/runtime/proot/build-proot-engine.sh"
-      - "AIO-GPano/runtime/proot/engine.lock"
-      - "AIO-GPano/runtime/proot/patch-upstream-engine.py"
+      - "GPano-Android/app/**"
+      - "GPano-Android/build.gradle.kts"
+      - "GPano-Android/settings.gradle.kts"
+      - "GPano-Android/gradle.properties"
+      - "GPano-Android/runtime/rootfs/**"
+      - "GPano-Android/runtime/proot/build-proot-engine.sh"
+      - "GPano-Android/runtime/proot/engine.lock"
+      - "GPano-Android/runtime/proot/patch-upstream-engine.py"
       - ".github/workflows/gpano-android.yml"
       - ".github/workflows/gpano-rootfs.yml"
       - ".github/workflows/gpano-proot-engine.yml"
@@ -41,10 +41,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
-          key: gpano-rootfs-${{ hashFiles('AIO-GPano/runtime/rootfs/Dockerfile', 'AIO-GPano/runtime/rootfs/template.pto', 'AIO-GPano/runtime/rootfs/smoke-test.sh', 'AIO-GPano/runtime/rootfs/build-rootfs.sh', 'AIO-GPano/runtime/rootfs/test/**') }}
+            GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
+            GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
+            GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
+          key: gpano-rootfs-${{ hashFiles('GPano-Android/runtime/rootfs/Dockerfile', 'GPano-Android/runtime/rootfs/template.pto', 'GPano-Android/runtime/rootfs/smoke-test.sh', 'GPano-Android/runtime/rootfs/build-rootfs.sh', 'GPano-Android/runtime/rootfs/test/**') }}
           lookup-only: true
 
       - name: Check PRoot engine cache
@@ -52,10 +52,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            AIO-GPano/vendor/oonid-pr/android/proot-engine
-            AIO-GPano/runtime/proot/engine-build-manifest.txt
-            AIO-GPano/runtime/proot/engine-build-manifest.sha256
-          key: gpano-engine-${{ hashFiles('AIO-GPano/runtime/proot/engine.lock', 'AIO-GPano/runtime/proot/build-proot-engine.sh', 'AIO-GPano/runtime/proot/patch-upstream-engine.py') }}
+            GPano-Android/vendor/oonid-pr/android/proot-engine
+            GPano-Android/runtime/proot/engine-build-manifest.txt
+            GPano-Android/runtime/proot/engine-build-manifest.sha256
+          key: gpano-engine-${{ hashFiles('GPano-Android/runtime/proot/engine.lock', 'GPano-Android/runtime/proot/build-proot-engine.sh', 'GPano-Android/runtime/proot/patch-upstream-engine.py') }}
           lookup-only: true
 
   rootfs:
@@ -97,47 +97,47 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: gpano-rootfs
-          path: AIO-GPano/app/src/main/assets/runtime
+          path: GPano-Android/app/src/main/assets/runtime
 
       - name: Restore cached rootfs
         if: ${{ needs.rootfs.result == 'skipped' }}
         uses: actions/cache/restore@v4
         with:
           path: |
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
-            AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
-          key: gpano-rootfs-${{ hashFiles('AIO-GPano/runtime/rootfs/Dockerfile', 'AIO-GPano/runtime/rootfs/template.pto', 'AIO-GPano/runtime/rootfs/smoke-test.sh', 'AIO-GPano/runtime/rootfs/build-rootfs.sh', 'AIO-GPano/runtime/rootfs/test/**') }}
+            GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
+            GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.sha256
+            GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin.manifest
+          key: gpano-rootfs-${{ hashFiles('GPano-Android/runtime/rootfs/Dockerfile', 'GPano-Android/runtime/rootfs/template.pto', 'GPano-Android/runtime/rootfs/smoke-test.sh', 'GPano-Android/runtime/rootfs/build-rootfs.sh', 'GPano-Android/runtime/rootfs/test/**') }}
 
       - name: Download rebuilt PRoot engine
         if: ${{ needs.engine.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: gpano-proot-engine
-          path: AIO-GPano/vendor/oonid-pr/android/proot-engine
+          path: GPano-Android/vendor/oonid-pr/android/proot-engine
 
       - name: Restore cached PRoot engine
         if: ${{ needs.engine.result == 'skipped' }}
         uses: actions/cache/restore@v4
         with:
           path: |
-            AIO-GPano/vendor/oonid-pr/android/proot-engine
-            AIO-GPano/runtime/proot/engine-build-manifest.txt
-            AIO-GPano/runtime/proot/engine-build-manifest.sha256
-          key: gpano-engine-${{ hashFiles('AIO-GPano/runtime/proot/engine.lock', 'AIO-GPano/runtime/proot/build-proot-engine.sh', 'AIO-GPano/runtime/proot/patch-upstream-engine.py') }}
+            GPano-Android/vendor/oonid-pr/android/proot-engine
+            GPano-Android/runtime/proot/engine-build-manifest.txt
+            GPano-Android/runtime/proot/engine-build-manifest.sha256
+          key: gpano-engine-${{ hashFiles('GPano-Android/runtime/proot/engine.lock', 'GPano-Android/runtime/proot/build-proot-engine.sh', 'GPano-Android/runtime/proot/patch-upstream-engine.py') }}
 
       - name: Read app version
         id: app-version
-        working-directory: AIO-GPano
+        working-directory: GPano-Android
         run: |
           version="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "AIO GPano version: $version"
+          echo "GPano Android version: $version"
 
       - name: Read rootfs checksum
         id: rootfs-info
-        working-directory: AIO-GPano
+        working-directory: GPano-Android
         run: |
           asset="app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin"
           test -s "$asset"
@@ -151,8 +151,8 @@ jobs:
         id: publish-runtime
         uses: ./.github/actions/upload-to-drive
         with:
-          source: AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
-          destination: AIO-GPano/runtime/AIO-GPano-${{ steps.app-version.outputs.version }}-rootfs-${{ steps.rootfs-info.outputs.sha256 }}.tar.gz
+          source: GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin
+          destination: GPano-Android/runtime/GPano-Android-${{ steps.app-version.outputs.version }}-rootfs-${{ steps.rootfs-info.outputs.sha256 }}.tar.gz
           rclone_config_b64: ${{ secrets.RCLONE_CONFIG_B64 }}
           folder_id: ${{ secrets.GDRIVE_ARTIFACTS_FOLDER_ID }}
 
@@ -181,13 +181,13 @@ jobs:
               "sizeBytes": size,
               "source": "google-drive",
           }
-          manifest_path = Path("AIO-GPano/app/src/main/assets/runtime/runtime.json")
+          manifest_path = Path("GPano-Android/app/src/main/assets/runtime/runtime.json")
           manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
           print(manifest_path.read_text())
 
           for suffix in ("", ".sha256", ".manifest"):
-              Path("AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin" + suffix).unlink(missing_ok=True)
-          asset = Path("AIO-GPano/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin")
+              Path("GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin" + suffix).unlink(missing_ok=True)
+          asset = Path("GPano-Android/app/src/main/assets/runtime/rootfs-arm64.tar.gz.bin")
           if asset.exists():
               raise SystemExit("Rootfs asset was not removed before packaging")
           PY
@@ -214,7 +214,7 @@ jobs:
           gradle-version: "8.9"
 
       - name: Validate source invariants
-        working-directory: AIO-GPano
+        working-directory: GPano-Android
         run: |
           bash -n runtime/rootfs/build-rootfs.sh
           bash -n runtime/rootfs/smoke-test.sh
@@ -241,7 +241,7 @@ jobs:
           echo "GPANO_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
 
       - name: Build signed release APK
-        working-directory: AIO-GPano
+        working-directory: GPano-Android
         env:
           GPANO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.GPANO_KEYSTORE_PASSWORD }}
           GPANO_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.GPANO_KEY_ALIAS || 'gpano-release' }}
@@ -249,7 +249,7 @@ jobs:
         run: gradle assembleRelease --stacktrace
 
       - name: Verify signed release APK
-        working-directory: AIO-GPano
+        working-directory: GPano-Android
         run: |
           version="${{ steps.app-version.outputs.version }}"
           mkdir -p dist
@@ -258,25 +258,25 @@ jobs:
             echo "Signed release APK was not produced. Check GPANO_KEY* secrets and the release signing configuration." >&2
             exit 1
           fi
-          cp "$apk" "dist/AIO-GPano-${version}-release.apk"
+          cp "$apk" "dist/GPano-Android-${version}-release.apk"
 
           apksigner="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
-          "${apksigner}" verify --verbose --print-certs "dist/AIO-GPano-${version}-release.apk"
-          sha256sum "dist/AIO-GPano-${version}-release.apk" | tee "dist/AIO-GPano-${version}-release.apk.sha256"
+          "${apksigner}" verify --verbose --print-certs "dist/GPano-Android-${version}-release.apk"
+          sha256sum "dist/GPano-Android-${version}-release.apk" | tee "dist/GPano-Android-${version}-release.apk.sha256"
           ls -lh dist
 
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
-          name: AIO-GPano-${{ steps.app-version.outputs.version }}-release
-          path: AIO-GPano/dist/AIO-GPano-${{ steps.app-version.outputs.version }}-release.apk
+          name: GPano-Android-${{ steps.app-version.outputs.version }}-release
+          path: GPano-Android/dist/GPano-Android-${{ steps.app-version.outputs.version }}-release.apk
           if-no-files-found: error
           retention-days: 14
 
       - name: Upload signed release APK to DSH-artifacts
         uses: ./.github/actions/upload-to-drive
         with:
-          source: AIO-GPano/dist/AIO-GPano-${{ steps.app-version.outputs.version }}-release.apk
-          destination: AIO-GPano/AIO-GPano-${{ steps.app-version.outputs.version }}-release.apk
+          source: GPano-Android/dist/GPano-Android-${{ steps.app-version.outputs.version }}-release.apk
+          destination: GPano-Android/GPano-Android-${{ steps.app-version.outputs.version }}-release.apk
           rclone_config_b64: ${{ secrets.RCLONE_CONFIG_B64 }}
           folder_id: ${{ secrets.GDRIVE_ARTIFACTS_FOLDER_ID }}

@@ -6,7 +6,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false"
-        android:label="AIO GPano"
+        android:label="GPano Android"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
         <activity

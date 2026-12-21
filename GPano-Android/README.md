@@ -1,17 +1,17 @@
-# AIO GPano — standalone Android panorama app
+# GPano Android — standalone Android panorama app
 
-AIO GPano is a completely separate Android application. It does not replace or modify the existing GPano app.
+GPano Android is the Android counterpart to GPano Windows. It is a separate application and does not replace or modify the original GPano app.
 
 | Property | Value |
 |---|---|
-| App name | AIO GPano |
+| App name | GPano Android |
 | Application ID | `com.aio.gpano` |
-| Version | `0.2.18` |
+| Version | `0.2.19` |
 | ABI | `arm64-v8a` |
 | Runtime | Prebuilt Debian Trixie ARM64 + Android PRoot engine |
 | Image scope | JPEG/TIFF input; JPEG output |
 
-The app connects the existing GPano Android processing UI to a downloaded Debian/PRoot runtime and restores the original Hugin processing invocation.
+GPano Android ports the original Termux GPano 1.1.29 processing UI to a downloaded Debian/PRoot runtime and restores the original Hugin processing invocation.
 
 ## Architecture
 
@@ -21,7 +21,7 @@ The app connects the existing GPano Android processing UI to a downloaded Debian
 - Processing tools: Debian `hugin-tools` and Enblend. Hugin writes the final JPEG and its embedded GPano metadata.
 - Runtime behavior: first launch downloads the versioned rootfs archive from the public DSH-artifacts Google Drive folder, verifies its SHA-256, extracts it and deletes the downloaded archive. Subsequent launches use the installed runtime offline. The APK contains only a small runtime manifest, not the rootfs. No APT, Termux installation or package installation occurs on the device.
 
-The upstream engine supplies the Android-native PRoot executable, loader, `pr-cli`, and PTY JNI bridge. AIO implements its `ProotHost` interface and uses `ProotLauncher` to run `pr-cli login aio-gpano`. The fixed rootfs is placed in the directory layout expected by `pr-cli`:
+The upstream engine supplies the Android-native PRoot executable, loader, `pr-cli`, and PTY JNI bridge. GPano Android implements its `ProotHost` interface and uses `ProotLauncher` to run `pr-cli login aio-gpano`. The fixed rootfs is placed in the directory layout expected by `pr-cli`:
 
 `$APP_PREFIX/var/lib/pr/installed-rootfs/aio-gpano`
 
@@ -64,9 +64,9 @@ The workflow uses GitHub-hosted Ubuntu runners with JDK 17, Android SDK Platform
 
 The signed-release workflow uploads only:
 
-- `AIO-GPano-<version>-release.apk`
+- `GPano-Android-<version>-release.apk`
 
-The workflow also publishes a runtime asset to `AIO-GPano/runtime/` in DSH-artifacts. That is a runtime build product, not a second APK artifact.
+The workflow also publishes a runtime asset to `GPano-Android/runtime/` in DSH-artifacts. That is a runtime build product, not a second APK artifact.
 
 The workflow prints the APK SHA-256 to the job log and verifies the release signature with `apksigner`. Debug, unsigned release and source ZIP artifacts are no longer produced or delivered. The source is maintained in the GitHub repository.
 
@@ -85,7 +85,7 @@ The workflow maps these to the `GPANO_KEY*` environment variables consumed by th
 
 `runtime/proot/engine.lock` records the exact `oonid/pr` commit. The engine builder checks out that commit, initializes its recursive submodules, builds PRoot, its loader and `pr-cli`, and stages the native payloads into the upstream `:proot-engine` module's `jniLibs/arm64-v8a` directory. The upstream library is included directly by Gradle from `vendor/oonid-pr/android/proot-engine`.
 
-A small fail-closed patch adapts the upstream Android library module to AIO's AGP 8.7.3 / Kotlin 2.0.21 / compileSdk 35 project. The native engine source and public Kotlin API are otherwise consumed from upstream. Update the lock file deliberately when selecting a new engine commit.
+A small fail-closed patch adapts the upstream Android library module to GPano Android's AGP 8.7.3 / Kotlin 2.0.21 / compileSdk 35 project. The native engine source and public Kotlin API are otherwise consumed from upstream. Update the lock file deliberately when selecting a new engine commit.
 
 ### Runtime build implementation
 
@@ -100,7 +100,7 @@ They are implementation details of the Actions workflows, not separate local bui
 
 1. First launch downloads the versioned Debian rootfs from DSH-artifacts, verifies its SHA-256, and extracts it into app-private storage while deleting the downloaded archive.
 2. The app verifies Hugin executor, Nona and Enblend inside Debian.
-3. The integrated GPano UI selects TIFF inputs, prepares batches and launches the standard `hugin_executor -s -t … -p …` job through the upstream `ProotLauncher` API. The single-image PTO retains `n"TIFF_m c:LZW r:CROP"` and the original Hugin JPEG output directives; Hugin produces the final JPEG and embeds the GPano metadata itself. AIO does not run a custom executor, a separate ExifTool metadata-writing step, or a TIFF-to-JPEG conversion.
+3. The integrated GPano UI selects TIFF inputs, prepares batches and launches the standard `hugin_executor -s -t … -p …` job through the upstream `ProotLauncher` API. The single-image PTO retains `n"TIFF_m c:LZW r:CROP"` and the original Hugin JPEG output directives; Hugin produces the final JPEG and embeds the GPano metadata itself. GPano Android does not run a custom executor, a separate ExifTool metadata-writing step, or a TIFF-to-JPEG conversion.
 4. Inputs are read from shared storage through the engine's `/storage` bind. Outputs are generated in app-private storage, then published to a selected SAF folder or `Download/GPano/Output` via MediaStore.
 5. No Termux package, service, app or permission is involved.
 
@@ -118,7 +118,7 @@ The intermittent metadata-stage failure reported in earlier versions has not bee
 
 ## Licensing and notices
 
-AIO GPano's original source is licensed under **GPL-3.0-or-later**; see
+GPano Android's original source is licensed under **GPL-3.0-or-later**; see
 [LICENSE](LICENSE). The upstream `oonid/pr` project is multi-licensed: its
 Android library/scripts are MIT, its PRoot implementation is
 GPL-2.0-or-later, `pr-cli` is GPL-3.0-or-later, and vendored dependencies
@@ -136,9 +136,9 @@ The rootfs build expands Docker-exported hard links and repacks them as independ
 
 ## Integrated GPano processing UI
 
-The integrated UI ports the GPano Android 1.1.29 Compose workflow into the independent `com.aio.gpano` application and replaces the Termux RUN_COMMAND bridge with the downloaded Debian/PRoot runtime. The UI retains multi-file selection, batch preparation, worker/thread controls, progress and ETA, diagnostics, two output previews, cancellation, and final JPEG output checks.
+The integrated UI ports the original Termux GPano 1.1.29 Compose workflow into the independent `com.aio.gpano` application and replaces the Termux RUN_COMMAND bridge with the downloaded Debian/PRoot runtime. The UI retains multi-file selection, batch preparation, worker/thread controls, progress and ETA, diagnostics, two output previews, cancellation, and final JPEG output checks.
 
-Selected TIFFs are read from Android shared storage through the PRoot engine's `/storage` bind. Hugin writes completed JPEGs, including their embedded GPano metadata, to AIO's app-private output staging directory; Android then publishes them to the selected Storage Access Framework folder or to `Download/GPano/Output` through MediaStore. No Termux installation, permission, or package setup is used.
+Selected TIFFs are read from Android shared storage through the PRoot engine's `/storage` bind. Hugin writes completed JPEGs, including their embedded GPano metadata, to GPano Android's app-private output staging directory; Android then publishes them to the selected Storage Access Framework folder or to `Download/GPano/Output` through MediaStore. No Termux installation, permission, or package setup is used.
 
 The existing runtime smoke test does not prove full Hugin processing or storage-provider behavior; verify those on the Y700.
 
@@ -147,6 +147,13 @@ The existing runtime smoke test does not prove full Hugin processing or storage-
 - Legacy Windows batch/PowerShell build, signing setup, cleanup and source-packaging scripts were removed in the GitHub Actions migration.
 - Runtime artifacts are now produced by reusable GitHub workflows and retained through Actions caches/artifacts.
 - The Android workflow now delivers only the signed release APK; source archives and debug/unsigned APK artifacts are no longer produced.
+
+## v0.2.19 — renamed to GPano Android
+
+- Renamed the application and repository folder to **GPano Android** / `GPano-Android`, matching the separate `GPano-Windows` desktop app.
+- APK and Actions artifact names are now `GPano-Android-<version>-release.apk`; the public Drive folder is `GPano-Android/`.
+- The Android application ID remains `com.aio.gpano` and the internal `aio-gpano` runtime layout is unchanged, preserving installed-app updates and existing runtime data.
+- The v0.2.18 runtime-download behavior is unchanged. A device that already has the matching runtime SHA-256 does not re-download it merely because the app version changed.
 
 ## v0.2.18 — runtime downloaded from DSH-artifacts
 
