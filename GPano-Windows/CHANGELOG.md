@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.2] - 2026-12-21
+
+### Added
+- UAC elevation prompt when the portable application folder is not writable, restarting GPano Windows with administrator rights so the runtime and portable settings can be stored beside the executable.
+- Clean exit when elevation is declined or the folder remains unwritable; no fallback to per-user storage.
+
 ## [1.2.1] - 2026-12-21
 
 ### Fixed

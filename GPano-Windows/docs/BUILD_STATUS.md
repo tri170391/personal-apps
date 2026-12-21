@@ -17,6 +17,7 @@
 - Failed scratch retention and error log.
 - Self-contained .NET publish through the GitHub Actions Windows workflow.
 - Separate versioned runtime publication and first-run runtime download, verification, extraction and activation.
+- UAC-elevated restart fallback when the portable application folder is not writable.
 - Source package contains no bundled Hugin or ExifTool binaries.
 
 ## CI

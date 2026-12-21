@@ -19,3 +19,4 @@ Run these on the target Windows 11 machine before calling the build production-r
 15. Confirm JPEG preview rendering works for large output dimensions and does not load the original TIFFs into the UI.
 16. Verify the generated PTO contains exactly one `#hugin_outputImageType jpg` and one `#hugin_outputJPEGQuality 90` directive; confirm Hugin emits JPEG directly and no conversion or metadata-copy step runs.
 17. Verify a JPEG with an invalid GPano value (for example, a cropped area extending beyond the full panorama) is rejected, moved under `_failed`, and never published.
+18. Place GPano Windows in a folder the current user cannot write to, launch it, and verify the UAC restart prompt. After approval, confirm the runtime installs beside the app and settings can be saved. Confirm declining UAC exits cleanly without falling back to `%LOCALAPPDATA%`.

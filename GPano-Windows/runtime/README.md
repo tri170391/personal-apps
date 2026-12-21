@@ -16,6 +16,8 @@ validates both tools, activates it atomically under `runtime/active` and deletes
 the archive. Later launches reuse the installed runtime when the manifest
 SHA-256 matches. Processing is offline after installation. The runtime stays
 with the application folder, so the portable folder can be moved or copied.
+If the folder is not writable, the app offers a UAC-elevated restart instead of
+falling back to per-user storage.
 
 `runtime.json` is the source-side placeholder. The release workflow replaces
 the file ID and checksum in the built app package. A locally built app with the

@@ -47,6 +47,19 @@ internal sealed class RuntimeManager
         }
     }
 
+    public bool IsApplicationFolderWritable()
+    {
+        try
+        {
+            EnsureRuntimeRootWritable();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public async Task EnsureInstalledAsync(IProgress<RuntimeProgress>? progress, CancellationToken ct)
     {
         EnsureRuntimeRootWritable();
