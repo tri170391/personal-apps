@@ -110,13 +110,9 @@ See [`docs/STATUS.md`](docs/STATUS.md).
 
 GitHub Actions has built the Debian rootfs, the pinned PRoot engine and the signed release APK successfully. The release APK is verified with `apksigner` before upload. This is the only APK artifact delivered.
 
-Device behavior still requires verification on the Lenovo Legion Y700:
+The user confirmed that the latest v0.2.18 release was tested on the Lenovo Legion Y700 and worked successfully, including installation, runtime download/extraction and the panorama-processing flow.
 
-1. Install AIO GPano alongside the existing GPano app.
-2. Allow first-launch runtime download and extraction.
-3. Run the Debian/Hugin smoke test through `ProotLauncher`.
-4. Verify the original processing flow: one TIFF per job, standard `hugin_executor -s -t … -p …`, PTO output directives `#hugin_outputImageType jpg` and `#hugin_outputJPEGQuality 90`, Hugin-generated embedded GPano metadata, and no separate metadata-writing step.
-5. Test single-image and multi-image processing, cancellation, force-stop recovery, output publication and final JPEG metadata.
+Dedicated edge-case verification is still useful for multi-image batches, cancellation, force-stop recovery, SAF/MediaStore publication and the intermittent metadata-stage failure. Those are not established by the successful primary path alone.
 
 The intermittent metadata-stage failure reported in earlier versions has not been proven resolved by GitHub Actions compilation alone.
 

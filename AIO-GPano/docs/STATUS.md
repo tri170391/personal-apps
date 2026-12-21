@@ -36,16 +36,12 @@
 - The release workflow requires the GPano signing secrets, builds a signed release APK, verifies it with `apksigner` and uploads only that APK.
 - Debug, unsigned release and source ZIP artifacts are no longer produced or delivered.
 
-GitHub Actions has built the Debian rootfs, the pinned PRoot engine and the signed release APK successfully. The release APK is verified with `apksigner` before upload; device testing remains outstanding.
+GitHub Actions has built the Debian rootfs, the pinned PRoot engine and the signed release APK successfully. The release APK is verified with `apksigner` before upload. The user confirmed that v0.2.18 was installed and worked successfully on the Lenovo Legion Y700, including the runtime-download and processing path.
 
-## Not yet demonstrated on device
+## Device verification
 
-- Full panorama processing on the Lenovo Legion Y700.
-- Single-image and multi-image batches using original shared-storage TIFF paths.
-- Cancellation, force-stop recovery and restart cleanup behavior.
-- SAF and MediaStore publication of final JPEGs.
-- Embedded GPano metadata verification on produced JPEGs.
-- Resolution of the intermittent metadata-stage failure; CI compilation alone does not establish that.
+- User-confirmed: v0.2.18 installs, downloads/extracts the runtime and processes panoramas successfully on the Lenovo Legion Y700.
+- Dedicated edge-case verification still to be recorded for multi-image batches, cancellation, force-stop recovery, SAF/MediaStore publication, and the intermittent metadata-stage failure.
 
 ## Acceptance criteria
 
