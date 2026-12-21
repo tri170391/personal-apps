@@ -41,6 +41,7 @@ GitHub Actions has built the Debian rootfs, the pinned PRoot engine and the sign
 ## Device verification
 
 - User-confirmed: v0.2.18 installs, downloads/extracts the runtime and processes panoramas successfully on the Lenovo Legion Y700.
+- CI-verified: v0.2.19 rename build; it has not yet been separately device-tested.
 - Dedicated edge-case verification still to be recorded for multi-image batches, cancellation, force-stop recovery, SAF/MediaStore publication, and the intermittent metadata-stage failure.
 
 ## Acceptance criteria

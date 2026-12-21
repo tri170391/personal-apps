@@ -110,7 +110,7 @@ See [`docs/STATUS.md`](docs/STATUS.md).
 
 GitHub Actions has built the Debian rootfs, the pinned PRoot engine and the signed release APK successfully. The release APK is verified with `apksigner` before upload. This is the only APK artifact delivered.
 
-The user confirmed that the latest v0.2.18 release was tested on the Lenovo Legion Y700 and worked successfully, including installation, runtime download/extraction and the panorama-processing flow.
+The user confirmed that the v0.2.18 release was tested on the Lenovo Legion Y700 and worked successfully, including installation, runtime download/extraction and the panorama-processing flow. The v0.2.19 rename build is CI-verified and has not yet been separately device-tested.
 
 Dedicated edge-case verification is still useful for multi-image batches, cancellation, force-stop recovery, SAF/MediaStore publication and the intermittent metadata-stage failure. Those are not established by the successful primary path alone.
 
@@ -153,7 +153,7 @@ The existing runtime smoke test does not prove full Hugin processing or storage-
 - Renamed the application and repository folder to **GPano Android** / `GPano-Android`, matching the separate `GPano-Windows` desktop app.
 - APK and Actions artifact names are now `GPano-Android-<version>-release.apk`; the public Drive folder is `GPano-Android/`.
 - The Android application ID remains `com.aio.gpano` and the internal `aio-gpano` runtime layout is unchanged, preserving installed-app updates and existing runtime data.
-- The v0.2.18 runtime-download behavior is unchanged. A device that already has the matching runtime SHA-256 does not re-download it merely because the app version changed.
+- The v0.2.18 runtime-download behavior is unchanged. The v0.2.19 rootfs rebuild produced a new runtime SHA-256, so devices updating from v0.2.18 download the new runtime once; an existing matching runtime is reused without downloading.
 
 ## v0.2.18 — runtime downloaded from DSH-artifacts
 
