@@ -193,23 +193,23 @@ struct PureHTMLApp: App {
                 baseURL = url.deletingLastPathComponent()
                 showControls = false
                 htmlContent = content
-            case .failure(let message):
+            case .failure(let error):
                 if let recentItem {
                     recentsStore.remove(recentItem)
                 }
-                errorMessage = message
+                errorMessage = error.message
                 showError = true
             }
         }
     }
 
-    private nonisolated static func readHTMLAsync(from url: URL) async -> Result<String, String> {
+    private nonisolated static func readHTMLAsync(from url: URL) async -> Result<String, FileLoadError> {
         await Task.detached(priority: .userInitiated) {
             readHTML(from: url)
         }.value
     }
 
-    private nonisolated static func readHTML(from url: URL) -> Result<String, String> {
+    private nonisolated static func readHTML(from url: URL) -> Result<String, FileLoadError> {
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed { url.stopAccessingSecurityScopedResource() }
@@ -239,10 +239,10 @@ struct PureHTMLApp: App {
 
         guard let bytes = data else {
             let detail = (coordinationError ?? readError)?.localizedDescription ?? "Unknown read error"
-            return .failure("The file could not be read. It may be unavailable in iCloud, moved, or removed. (\(detail))")
+            return .failure(FileLoadError(message: "The file could not be read. It may be unavailable in iCloud, moved, or removed. (\(detail))"))
         }
         guard let content = decodeHTML(bytes) else {
-            return .failure("The file is not readable as text (supported: UTF-8, UTF-16, UTF-32, Windows-1252, Latin-1).")
+            return .failure(FileLoadError(message: "The file is not readable as text (supported: UTF-8, UTF-16, UTF-32, Windows-1252, Latin-1)."))
         }
         return .success(content)
     }
@@ -271,6 +271,10 @@ struct PureHTMLApp: App {
         }
         return String(data: data, encoding: .isoLatin1)
     }
+}
+
+struct FileLoadError: Error {
+    let message: String
 }
 
 struct WelcomeView: View {
