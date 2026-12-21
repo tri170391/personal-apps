@@ -52,3 +52,8 @@ with the removed `purehtml-release.p12` must be uninstalled once.
 - Recent entries use persisted SAF URI permissions; files opened through share intents
   may not grant persistable permissions, so those entries are validated and pruned on
   next start if the app can no longer read them.
+
+## License
+
+Original PureHTML Android source is licensed under **GPL-3.0-or-later**. See
+[LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

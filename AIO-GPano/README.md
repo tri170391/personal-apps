@@ -122,7 +122,17 @@ The intermittent metadata-stage failure reported in earlier versions has not bee
 
 ## Licensing and notices
 
-The upstream `oonid/pr` project is multi-licensed. Its Android library and scripts are MIT; its PRoot implementation is GPL-2.0-or-later; `pr-cli` is GPL-3.0-or-later; vendored dependencies have their own licenses. The upstream Android Gradle integration module is staged under `vendor/oonid-pr/android/proot-engine`; the complete upstream checkout is temporary. Retain required notices and provide corresponding source when distributing GPL-covered binaries. See [`runtime/proot/README.md`](runtime/proot/README.md) and the upstream `LICENSE` file. This is a technical notice, not legal advice.
+AIO GPano's original source is licensed under **GPL-3.0-or-later**; see
+[LICENSE](LICENSE). The upstream `oonid/pr` project is multi-licensed: its
+Android library/scripts are MIT, its PRoot implementation is
+GPL-2.0-or-later, `pr-cli` is GPL-3.0-or-later, and vendored dependencies
+retain their own licenses. The Debian rootfs packages likewise retain their
+own licenses.
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
+[SOURCE_AVAILABILITY.md](SOURCE_AVAILABILITY.md). Retain required notices and
+provide corresponding source when distributing GPL-covered binaries. This is a
+technical notice, not legal advice.
 
 ## Android rootfs archive compatibility
 

@@ -1,0 +1,24 @@
+# Licensing
+
+Unless a file or third-party notice states otherwise, the original source in
+this repository is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE)
+for the full license text.
+
+| Project | License | Notes |
+|---|---|---|
+| `purehtml/` | GPL-3.0-or-later | iOS WebKit viewer; no bundled third-party libraries |
+| `purehtml-android/` | GPL-3.0-or-later | AndroidX/Kotlin dependencies are Apache-2.0; see its notices |
+| `AIO-GPano/` | GPL-3.0-or-later | Original code is GPL; bundled/runtime PRoot, pr-cli, and Debian rootfs components retain their own licenses |
+
+## Third-party components
+
+- `purehtml-android/THIRD_PARTY_NOTICES.md` lists the Apache-2.0 AndroidX/Kotlin dependencies.
+- `AIO-GPano/THIRD_PARTY_NOTICES.md` lists the `oonid/pr` PRoot engine, `pr-cli`, and Debian rootfs components.
+- `AIO-GPano/SOURCE_AVAILABILITY.md` records the pinned upstream source and source-availability obligations.
+
+GPL allows redistribution and commercial distribution. It requires preserving
+the license and making corresponding source available for GPL-covered work; it
+does not prevent people from charging money for copies.
+
+This repository does not provide legal advice. Third-party license terms
+continue to apply to their respective components.

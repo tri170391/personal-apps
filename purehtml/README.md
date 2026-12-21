@@ -29,3 +29,8 @@ clears cached screen-size flags.
   and persisted in `UserDefaults` under `savedPageZoom` (default 75%).
 - HTML is read into a string while the security-scoped resource is open and rendered
   with `loadHTMLString(_:baseURL:)`, which avoids the sandbox race with `loadFileURL`.
+
+## License
+
+Original PureHTML source is licensed under **GPL-3.0-or-later**. See
+[LICENSE](LICENSE).
