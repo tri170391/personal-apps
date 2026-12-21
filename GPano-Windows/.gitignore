@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+dist/
+.vs/
+*.user
+.deps-download/
+.deps-extract/
+runtime/hugin/
+runtime/exiftool/
+runtime/runtime-manifest.json
+runtime/*.zip

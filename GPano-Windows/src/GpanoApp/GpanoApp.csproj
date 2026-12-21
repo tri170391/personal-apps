@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\GPano.ico</ApplicationIcon>
+    <AssemblyName>GPano</AssemblyName>
+    <AssemblyTitle>GPano Windows</AssemblyTitle>
+    <Product>GPano Windows</Product>
+    <RootNamespace>GpanoApp</RootNamespace>
+  </PropertyGroup>
+  <!-- Ignore obsolete standalone settings-window files left behind when updating an older extracted folder. -->
+  <ItemGroup>
+    <Compile Remove="SettingsWindow.xaml.cs" />
+    <Page Remove="SettingsWindow.xaml" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\..\config\**\*">
+      <Link>config\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\runtime\runtime.json">
+      <Link>runtime\runtime.json</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+</Project>

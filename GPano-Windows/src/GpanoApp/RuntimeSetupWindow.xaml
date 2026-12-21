@@ -1,0 +1,18 @@
+<Window x:Class="GpanoApp.RuntimeSetupWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="GPano Windows setup" Width="560" Height="330" MinWidth="480" MinHeight="300" WindowStartupLocation="CenterScreen" ResizeMode="NoResize" Background="{StaticResource WindowBg}" Foreground="{StaticResource TextPrimary}" Loaded="Window_Loaded" Closing="Window_Closing">
+ <Grid Margin="28">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <StackPanel>
+   <TextBlock Text="Preparing GPano Windows" FontSize="24" FontWeight="SemiBold"/>
+   <TextBlock Text="The processing runtime is downloaded once and reused by future GPano Windows launches." Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+  </StackPanel>
+  <StackPanel Grid.Row="1" VerticalAlignment="Center">
+   <TextBlock x:Name="StatusText" Text="Checking processing runtime…" FontSize="15" FontWeight="SemiBold"/>
+   <ProgressBar x:Name="SetupProgress" Height="9" Margin="0,12,0,12" Minimum="0" Maximum="100" IsIndeterminate="True" Foreground="#48B89A" Background="#27333D"/>
+   <TextBlock x:Name="DetailText" Text="Runtime downloads are verified before use." Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" MaxHeight="70" TextTrimming="CharacterEllipsis"/>
+  </StackPanel>
+  <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+   <Button x:Name="RetryButton" Content="Retry" Width="100" Height="38" Visibility="Collapsed" Click="Retry_Click"/>
+   <Button x:Name="CloseButton" Content="Close" Width="100" Height="38" Click="Close_Click"/>
+  </StackPanel>
+ </Grid>
+</Window>
