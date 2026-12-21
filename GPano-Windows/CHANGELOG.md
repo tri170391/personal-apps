@@ -1,11 +1,21 @@
 # Changelog
 
+## [1.2.1] - 2026-12-21
+
+### Fixed
+- Store the downloaded runtime under `<GPano folder>\runtime\active` instead of `%LOCALAPPDATA%`, keeping the application folder portable.
+- Report a clear error when the application folder is not writable for runtime installation.
+
+### Changed
+- Documentation and acceptance checks now describe the portable runtime location and verify that a copied application folder works offline.
+- Existing 1.2.0 per-user runtimes under `%LOCALAPPDATA%` are not migrated; 1.2.1 downloads the runtime into the application folder on first launch.
+
 ## [1.2.0] - 2026-12-21
 
 ### Added
 - Separate GPano Windows GitHub Actions workflow that builds the runtime and application, publishes both to DSH-artifacts, and uploads the versioned application ZIP as an Actions artifact.
 - First-run runtime download with manifest file ID, byte size and SHA-256 verification, safe extraction, tool validation and atomic activation.
-- Runtime installation under `%LOCALAPPDATA%\GPano\runtime\active`, reused across GPano Windows app versions when the manifest checksum matches.
+- Runtime installation beside the application, reused across GPano Windows app versions when the manifest checksum matches.
 - Startup runtime preparation window with download progress, retry and failure details.
 
 ### Changed

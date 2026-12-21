@@ -22,7 +22,9 @@ internal sealed class RuntimeManager
     public RuntimeManager()
     {
         _manifestPath = Path.Combine(AppContext.BaseDirectory, "runtime", "runtime.json");
-        _runtimeRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GPano", "runtime");
+        // Keep the installed runtime inside the application folder so the whole
+        // GPano Windows folder remains movable and portable.
+        _runtimeRoot = Path.Combine(AppContext.BaseDirectory, "runtime");
         _activeDirectory = Path.Combine(_runtimeRoot, "active");
         _stagingDirectory = Path.Combine(_runtimeRoot, "staging");
         _previousDirectory = Path.Combine(_runtimeRoot, "previous");
@@ -47,7 +49,7 @@ internal sealed class RuntimeManager
 
     public async Task EnsureInstalledAsync(IProgress<RuntimeProgress>? progress, CancellationToken ct)
     {
-        Directory.CreateDirectory(_runtimeRoot);
+        EnsureRuntimeRootWritable();
         CleanupTransient();
         progress?.Report(new RuntimeProgress("Checking GPano Windows runtime…", null));
         var manifest = ReadManifest();
@@ -227,6 +229,22 @@ internal sealed class RuntimeManager
             Directory.Delete(_previousDirectory, true);
         if (Directory.Exists(_stagingDirectory)) Directory.Delete(_stagingDirectory, true);
         DeleteIfExists(_archivePath);
+    }
+
+    private void EnsureRuntimeRootWritable()
+    {
+        try
+        {
+            Directory.CreateDirectory(_runtimeRoot);
+            var probe = Path.Combine(_runtimeRoot, ".write-test-" + Guid.NewGuid().ToString("N"));
+            using (File.Create(probe)) { }
+            File.Delete(probe);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            throw new InvalidOperationException(
+                "GPano Windows cannot write its runtime into the application folder. Keep the application in a writable folder and try again.", ex);
+        }
     }
 
     private static void DeleteIfExists(string path)

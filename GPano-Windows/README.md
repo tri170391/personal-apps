@@ -1,6 +1,6 @@
 # GPano Windows
 
-**Version:** 1.2.0 — see [`CHANGELOG.md`](CHANGELOG.md) for release history. The authoritative version is maintained in `Directory.Build.props`.
+**Version:** 1.2.1 — see [`CHANGELOG.md`](CHANGELOG.md) for release history. The authoritative version is maintained in `Directory.Build.props`.
 
 GPano Windows is a standalone Windows desktop frontend for the single-photo Hugin GPano remapping workflow. It uses the full `hugin_executor` pipeline, produces the final JPEG directly from Hugin, and does not invoke WSL, Bash or a terminal UI. CPU-only processing; GPU acceleration is not used.
 
@@ -31,7 +31,7 @@ On first launch, or when the manifest SHA-256 changes, GPano Windows:
 4. Checks for `hugin/bin/hugin_executor.exe`, `exiftool/exiftool.exe` and `exiftool/exiftool_files`.
 5. Activates it atomically and deletes the downloaded archive.
 
-The installed runtime is stored at `%LOCALAPPDATA%\GPano\runtime\active`. Subsequent launches, and other GPano Windows app versions built against the same runtime, reuse it without downloading again. Processing is offline after installation.
+The installed runtime is stored at `<GPano folder>\runtime\active`. Subsequent launches reuse it without downloading again, and updating the application in place reuses it when the manifest SHA-256 still matches. Because the runtime and settings live beside `GPano.exe`, the whole application folder can be moved or copied to another location and remains usable offline.
 
 The runtime archive layout is:
 

@@ -10,11 +10,12 @@ The runtime archive layout is:
 - `hugin/` — complete Hugin Windows installation, including `bin/hugin_executor.exe`.
 - `exiftool/` — ExifTool executable and `exiftool_files/`, including `exiftool.exe`.
 
-On first launch, GPano Windows downloads the archive to
-`%LOCALAPPDATA%\GPano\runtime`, verifies its size and SHA-256, extracts it into
-staging, validates both tools, activates it atomically and deletes the archive.
-Later launches and other GPano Windows app versions reuse the installed runtime
-when the manifest SHA-256 matches. Processing is offline after installation.
+On first launch, GPano Windows downloads the archive into the application's
+`runtime` folder, verifies its size and SHA-256, extracts it into staging,
+validates both tools, activates it atomically under `runtime/active` and deletes
+the archive. Later launches reuse the installed runtime when the manifest
+SHA-256 matches. Processing is offline after installation. The runtime stays
+with the application folder, so the portable folder can be moved or copied.
 
 `runtime.json` is the source-side placeholder. The release workflow replaces
 the file ID and checksum in the built app package. A locally built app with the

@@ -173,6 +173,7 @@ jobs:
           $bats = Get-ChildItem "GPano-Windows" -Recurse -File -Filter *.bat
           if ($bats) { throw "BAT build entry points are not allowed: $($bats.FullName -join ', ')" }
           if (Test-Path "GPano-Windows/runtime/hugin/bin/hugin_executor.exe") { throw "Runtime binaries must not be committed to the source tree." }
+          if (Test-Path "GPano-Windows/runtime/active") { throw "An installed runtime must not be committed to the source tree." }
           [xml]$props = Get-Content "GPano-Windows/Directory.Build.props" -Raw
           $version = [string]$props.Project.PropertyGroup.Version
           if ([string]::IsNullOrWhiteSpace($version)) { throw "Version is missing from Directory.Build.props." }

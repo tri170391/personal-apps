@@ -3,7 +3,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <StackPanel>
    <TextBlock Text="Preparing GPano Windows" FontSize="24" FontWeight="SemiBold"/>
-   <TextBlock Text="The processing runtime is downloaded once and reused by future GPano Windows launches." Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+   <TextBlock Text="The processing runtime is downloaded once into this application folder and reused on later launches." Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,8,0,0"/>
   </StackPanel>
   <StackPanel Grid.Row="1" VerticalAlignment="Center">
    <TextBlock x:Name="StatusText" Text="Checking processing runtime…" FontSize="15" FontWeight="SemiBold"/>
