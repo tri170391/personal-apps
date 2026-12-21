@@ -27,7 +27,7 @@ On first launch, or when the manifest SHA-256 changes, GPano Windows:
 
 1. Downloads the runtime ZIP over HTTPS.
 2. Verifies its byte size and SHA-256.
-3. Extracts it into per-user staging.
+3. Extracts it into application-folder staging.
 4. Checks for `hugin/bin/hugin_executor.exe`, `exiftool/exiftool.exe` and `exiftool/exiftool_files`.
 5. Activates it atomically and deletes the downloaded archive.
 
@@ -109,4 +109,4 @@ The CI runtime builder uses SourceForge's canonical download endpoints, verifies
 
 ## Verification status
 
-GitHub Actions provides the Windows build and packaging check. A real TIFF processing acceptance run on Windows with the downloaded runtime is still required. See [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md).
+GitHub Actions verifies the Windows build and packaging. The user reported that the v1.2.2 portable runtime and UAC workflows work in Windows tests. A complete written acceptance record, including real TIFF processing and throughput results, is still required. See [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md).

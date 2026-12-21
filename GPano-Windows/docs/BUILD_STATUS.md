@@ -28,7 +28,7 @@ The former BAT build, packaging and dependency scripts are removed. Source ZIPs 
 
 ## Verification still required
 
-The CI build verifies compilation and packaging. A real Hugin acceptance run still requires a Windows machine with representative TIFF files:
+The CI build verifies compilation and packaging. The user reported that the v1.2.2 portable runtime and UAC workflows work in Windows tests. A complete written acceptance record with representative TIFF files is still required:
 
 - Confirm the first-run runtime download, SHA-256 verification, extraction and reuse.
 - Confirm Hugin emits JPEG directly and ExifTool validates the seven GPano fields.
