@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import Foundation
 
 @main
 struct PureHTMLApp: App {
@@ -11,6 +12,9 @@ struct PureHTMLApp: App {
     @State private var showControls = false
     @StateObject private var recentsStore = RecentFilesStore()
     @Environment(\.scenePhase) private var scenePhase
+    @State private var isLoadingFile = false
+    @State private var showError = false
+    @State private var errorMessage = ""
 
     var body: some Scene {
         WindowGroup {
@@ -122,14 +126,32 @@ struct PureHTMLApp: App {
                         openRecent: openRecent
                     )
                 }
+
+                if isLoadingFile {
+                    Color.black.opacity(0.35)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                    ProgressView()
+                        .tint(.white)
+                }
             }
             .fileImporter(
                 isPresented: $isImporting,
                 allowedContentTypes: [.html, .plainText],
                 allowsMultipleSelection: false
             ) { result in
-                if case .success(let urls) = result, let url = urls.first {
-                    loadHTML(from: url)
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first {
+                        loadHTML(from: url)
+                    }
+                case .failure(let error):
+                    let nsError = error as NSError
+                    if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
+                        return
+                    }
+                    errorMessage = error.localizedDescription
+                    showError = true
                 }
             }
             .onOpenURL { incomingURL in
@@ -140,6 +162,11 @@ struct PureHTMLApp: App {
                     recentsStore.pruneInvalid()
                 }
             }
+            .alert("Couldn't open file", isPresented: $showError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(errorMessage)
+            }
         }
     }
 
@@ -148,25 +175,101 @@ struct PureHTMLApp: App {
             recentsStore.remove(item)
             return
         }
-        if !loadHTML(from: url) {
-            recentsStore.remove(item)
+        loadHTML(from: url, recentItem: item)
+    }
+
+    private func loadHTML(from url: URL, recentItem: RecentFile? = nil) {
+        isLoadingFile = true
+        Task { @MainActor in
+            let result = await Self.readHTMLAsync(from: url)
+            isLoadingFile = false
+
+            switch result {
+            case .success(let content):
+                // Re-open the security scope while creating the bookmark.
+                let accessed = url.startAccessingSecurityScopedResource()
+                recentsStore.add(url: url)
+                if accessed { url.stopAccessingSecurityScopedResource() }
+                baseURL = url.deletingLastPathComponent()
+                showControls = false
+                htmlContent = content
+            case .failure(let message):
+                if let recentItem {
+                    recentsStore.remove(recentItem)
+                }
+                errorMessage = message
+                showError = true
+            }
         }
     }
 
-    @discardableResult
-    private func loadHTML(from url: URL) -> Bool {
+    private nonisolated static func readHTMLAsync(from url: URL) async -> Result<String, String> {
+        await Task.detached(priority: .userInitiated) {
+            readHTML(from: url)
+        }.value
+    }
+
+    private nonisolated static func readHTML(from url: URL) -> Result<String, String> {
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
 
-        guard let content = try? String(contentsOf: url, encoding: .utf8) else { return false }
+        // Document providers and iCloud files need coordinated reads; a direct
+        // read can fail intermittently while the file is still being downloaded.
+        var data: Data?
+        var readError: Error?
+        var coordinationError: NSError?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
+            do {
+                data = try Data(contentsOf: coordinatedURL)
+            } catch {
+                readError = error
+            }
+        }
 
-        recentsStore.add(url: url)
-        baseURL = url.deletingLastPathComponent()
-        showControls = false
-        htmlContent = content
-        return true
+        if data == nil {
+            do {
+                data = try Data(contentsOf: url)
+            } catch {
+                readError = error
+            }
+        }
+
+        guard let bytes = data else {
+            let detail = (coordinationError ?? readError)?.localizedDescription ?? "Unknown read error"
+            return .failure("The file could not be read. It may be unavailable in iCloud, moved, or removed. (\(detail))")
+        }
+        guard let content = decodeHTML(bytes) else {
+            return .failure("The file is not readable as text (supported: UTF-8, UTF-16, UTF-32, Windows-1252, Latin-1).")
+        }
+        return .success(content)
+    }
+
+    private nonisolated static func decodeHTML(_ data: Data) -> String? {
+        if data.isEmpty { return "" }
+
+        let bytes = [UInt8](data.prefix(4))
+        if bytes.count >= 4 && bytes[0] == 0xFF && bytes[1] == 0xFE && bytes[2] == 0x00 && bytes[3] == 0x00 {
+            return String(data: data, encoding: .utf32LittleEndian) ?? String(data: data, encoding: .utf32)
+        }
+        if bytes.count >= 4 && bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0xFE && bytes[3] == 0xFF {
+            return String(data: data, encoding: .utf32BigEndian)
+        }
+        if bytes.count >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
+            return String(data: data, encoding: .utf16LittleEndian)
+        }
+        if bytes.count >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+            return String(data: data, encoding: .utf16BigEndian)
+        }
+        if let utf8 = String(data: data, encoding: .utf8) {
+            return utf8
+        }
+        if let cp1252 = String(data: data, encoding: .windowsCP1252) {
+            return cp1252
+        }
+        return String(data: data, encoding: .isoLatin1)
     }
 }
 
