@@ -29,6 +29,9 @@ clears cached screen-size flags.
   and persisted in `UserDefaults` under `savedPageZoom` (default 75%).
 - HTML is read into a string while the security-scoped resource is open and rendered
   with `loadHTMLString(_:baseURL:)`, which avoids the sandbox race with `loadFileURL`.
+- Cookies, HTTP cache and web storage use the system WKWebView default on-disk
+  `WKWebsiteDataStore` and survive app restarts (kept inside the app sandbox, separate
+  from Safari).
 
 ## License
 

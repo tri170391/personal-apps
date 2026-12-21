@@ -135,6 +135,9 @@ struct WebView: UIViewControllerRepresentable {
 
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        // Keep cookies, HTTP cache and web storage in the system WKWebView
+        // default (on-disk) data store so they survive app restarts.
+        config.websiteDataStore = .default()
         config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
         config.setValue(true, forKey: "allowUniversalAccessFromFileURLs")
 

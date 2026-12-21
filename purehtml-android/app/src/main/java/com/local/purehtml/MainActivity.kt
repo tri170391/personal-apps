@@ -17,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebChromeClient
+import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -93,6 +94,10 @@ class MainActivity : ComponentActivity() {
             .getFloat("savedPageZoom", 0.75f).toDouble()
         recentStore = RecentFilesStore(this)
 
+        // Use the system WebView cookie store and allow cookies for file:// pages too.
+        CookieManager.setAcceptFileSchemeCookies(true)
+        CookieManager.getInstance().setAcceptCookie(true)
+
         buildUi()
         setupInsets()
 
@@ -127,6 +132,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        // Persist the system WebView cookie store to disk.
+        CookieManager.getInstance().flush()
+    }
+
     // ---------- UI construction ----------
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -139,6 +150,9 @@ class MainActivity : ComponentActivity() {
 
         webView = WebView(this)
         webContainer.addView(webView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(webView, true)
         configureWebView()
         webContainer.visibility = View.GONE
 
@@ -375,6 +389,7 @@ class MainActivity : ComponentActivity() {
         settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.databaseEnabled = true
         settings.allowFileAccessFromFileURLs = true
         settings.allowUniversalAccessFromFileURLs = true
 
@@ -388,6 +403,7 @@ class MainActivity : ComponentActivity() {
                 injectViewportMeta()
                 applyInjectedStyles()
                 view?.postDelayed({ applyInjectedStyles() }, 150)
+                CookieManager.getInstance().flush()
             }
         }
 

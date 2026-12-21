@@ -44,6 +44,15 @@ missing, and runs `apksigner verify` on the result. Builds signed with this key 
 only update installations that were signed with the same key; the earlier build signed
 with the removed `purehtml-release.p12` must be uninstalled once.
 
+## Web storage and cookies
+
+The app uses the system Android WebView (the same engine as Chrome, provided by the
+Android System WebView / Chrome package). Cookies, HTTP cache, DOM storage and
+IndexedDB are kept in the app's persistent WebView profile (`CookieManager` cookies,
+`LOAD_DEFAULT` cache mode), including third-party and `file://` cookies; cookies are
+flushed to disk on page finish and on pause. Nothing clears the WebView data on file
+close. As on iOS this profile is app-private and not shared with Chrome.
+
 ## Notes / known limitations
 
 - Content URIs (from SAF, "Open with", or share) don't expose a parent directory, so
