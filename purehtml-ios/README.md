@@ -37,9 +37,10 @@ clears cached screen-size flags.
   permission prompt. Other privileged web APIs (camera/mic, file inputs, motion,
   notifications) are not enabled yet.
 - A full-screen black loading screen with a spinner is shown while a file is being opened
-  from a storage provider and while the page is loading; the WebView base background is
-  black. Provider files are read with `NSFileCoordinator` `.forUploading`, which forces
-  cloud-backed files to download in a coordinated way.
+  from a storage provider (starting when the picker opens) and while the page is loading;
+  the WebView base background is black. Provider files are read with `NSFileCoordinator`
+  coordinated reads and retried briefly, covering the File Provider registration/download
+  window (including local "On My iPhone" files managed by `fileproviderd`).
 
 ## License
 

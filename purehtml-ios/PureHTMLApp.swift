@@ -158,8 +158,11 @@ struct PureHTMLApp: App {
                 case .success(let urls):
                     if let url = urls.first {
                         loadHTML(from: url)
+                    } else {
+                        isLoadingFile = false
                     }
                 case .failure(let error):
+                    isLoadingFile = false
                     let nsError = error as NSError
                     if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
                         return
@@ -170,6 +173,11 @@ struct PureHTMLApp: App {
             }
             .onOpenURL { incomingURL in
                 loadHTML(from: incomingURL)
+            }
+            .onChange(of: isImporting) { presenting in
+                if presenting {
+                    isLoadingFile = true
+                }
             }
             .onChange(of: scenePhase) { phase in
                 if phase == .active {
@@ -230,31 +238,52 @@ struct PureHTMLApp: App {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
 
-        // Document providers and iCloud files need coordinated reads; a direct
-        // read can fail intermittently while the file is still being downloaded.
-        var data: Data?
-        var readError: Error?
-        var coordinationError: NSError?
-        let coordinator = NSFileCoordinator()
-        coordinator.coordinate(readingItemAt: url, options: [.forUploading], error: &coordinationError) { coordinatedURL in
-            do {
-                data = try Data(contentsOf: coordinatedURL)
-            } catch {
-                readError = error
+        // File Provider-backed items (including local "On My iPhone" files) can be
+        // advertised to the picker before fileproviderd has finished registering
+        // them. Use coordinated reads and retry while the provider settles.
+        var lastError: Error?
+        var lastBytes: Data?
+
+        for attempt in 0..<6 {
+            var data: Data?
+            var readError: Error?
+            var coordinationError: NSError?
+            let coordinator = NSFileCoordinator()
+            coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
+                do {
+                    data = try Data(contentsOf: coordinatedURL)
+                } catch {
+                    readError = error
+                }
+            }
+
+            if data == nil {
+                do {
+                    data = try Data(contentsOf: url)
+                } catch {
+                    readError = error
+                }
+            }
+
+            if let bytes = data, !bytes.isEmpty {
+                lastBytes = bytes
+                lastError = nil
+                break
+            }
+
+            lastBytes = data
+            lastError = coordinationError ?? readError
+            if attempt < 5 {
+                Thread.sleep(forTimeInterval: 0.2 * Double(attempt + 1))
             }
         }
 
-        if data == nil {
-            do {
-                data = try Data(contentsOf: url)
-            } catch {
-                readError = error
-            }
-        }
-
-        guard let bytes = data else {
-            let detail = (coordinationError ?? readError)?.localizedDescription ?? "Unknown read error"
+        guard let bytes = lastBytes else {
+            let detail = lastError?.localizedDescription ?? "Unknown read error"
             return .failure(FileLoadError(message: "The file could not be read. It may be unavailable in iCloud, moved, or removed. (\(detail))"))
+        }
+        if bytes.isEmpty {
+            return .failure(FileLoadError(message: "The file is empty or its storage provider has not finished making it available yet. Wait for the download to finish and try again."))
         }
         guard let content = decodeHTML(bytes) else {
             return .failure(FileLoadError(message: "The file is not readable as text (supported: UTF-8, UTF-16, UTF-32, Windows-1252, Latin-1)."))
