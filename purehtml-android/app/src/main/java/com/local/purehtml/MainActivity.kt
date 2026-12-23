@@ -1,8 +1,10 @@
 package com.local.purehtml
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -18,6 +20,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -31,6 +34,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -60,6 +64,8 @@ class MainActivity : ComponentActivity() {
     private var pageZoom = 0.75
     private var controlsVisible = false
     private var lastScrollY = 0
+    private var pendingGeoOrigin: String? = null
+    private var pendingGeoCallback: GeolocationPermissions.Callback? = null
 
     private val openFileLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -68,6 +74,19 @@ class MainActivity : ComponentActivity() {
                 if (!openUri(uri)) {
                     Toast.makeText(this, "Couldn't open file", Toast.LENGTH_SHORT).show()
                 }
+            }
+        }
+
+    private val locationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            val origin = pendingGeoOrigin
+            val callback = pendingGeoCallback
+            pendingGeoOrigin = null
+            pendingGeoCallback = null
+            if (origin != null && callback != null) {
+                callback.invoke(origin, granted, false)
             }
         }
 
@@ -390,10 +409,35 @@ class MainActivity : ComponentActivity() {
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.databaseEnabled = true
+        settings.setGeolocationEnabled(true)
         settings.allowFileAccessFromFileURLs = true
         settings.allowUniversalAccessFromFileURLs = true
 
-        webView.webChromeClient = WebChromeClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?
+            ) {
+                if (origin == null || callback == null) return
+                if (hasLocationPermission()) {
+                    callback.invoke(origin, true, false)
+                } else {
+                    pendingGeoOrigin = origin
+                    pendingGeoCallback = callback
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                }
+            }
+
+            override fun onGeolocationPermissionsHidePrompt() {
+                pendingGeoOrigin = null
+                pendingGeoCallback = null
+            }
+        }
         webView.webViewClient = object : WebViewClient() {
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 applyInjectedStyles()
@@ -421,6 +465,13 @@ class MainActivity : ComponentActivity() {
             "m.setAttribute('content','width=device-width, initial-scale=1.0, viewport-fit=cover');" +
             "(document.head||document.documentElement).appendChild(m);}})();"
         webView.evaluateJavascript(js, null)
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
     }
 
     private fun applyInjectedStyles() {
@@ -498,7 +549,9 @@ class MainActivity : ComponentActivity() {
             val parent = if (path != null) File(path).parentFile else null
             if (parent != null) Uri.fromFile(parent).toString() else null
         } else {
-            null
+            // A file:// base gives content-URI pages a potentially trustworthy origin
+            // so secure-context APIs such as navigator.geolocation are available.
+            "file:///android_asset/"
         }
         webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
         return true

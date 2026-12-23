@@ -44,6 +44,17 @@ missing, and runs `apksigner verify` on the result. Builds signed with this key 
 only update installations that were signed with the same key; the earlier build signed
 with the removed `purehtml-release.p12` must be uninstalled once.
 
+## Permissions and web APIs
+
+- **Geolocation is enabled:** the manifest requests `ACCESS_FINE_LOCATION` and
+  `ACCESS_COARSE_LOCATION`; `WebChromeClient.onGeolocationPermissionsShowPrompt`
+  handles the WebView request, and the app asks for the Android runtime permission
+  when a page first calls `navigator.geolocation`. Content-URI pages are loaded with a
+  `file:///android_asset/` base URL so they get a potentially trustworthy origin
+  (secure-context APIs such as geolocation can run).
+- Other privileged web APIs (camera/mic, file inputs, motion/orientation,
+  notifications) are not wired up yet.
+
 ## Web storage and cookies
 
 The app uses the system Android WebView (the same engine as Chrome, provided by the

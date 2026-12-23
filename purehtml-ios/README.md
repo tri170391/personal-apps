@@ -32,6 +32,10 @@ clears cached screen-size flags.
 - Cookies, HTTP cache and web storage use the system WKWebView default on-disk
   `WKWebsiteDataStore` and survive app restarts (kept inside the app sandbox, separate
   from Safari).
+- **Geolocation:** pages can call `navigator.geolocation`; the app declares
+  `NSLocationWhenInUseUsageDescription` and the system WKWebView shows the location
+  permission prompt. Other privileged web APIs (camera/mic, file inputs, motion,
+  notifications) are not enabled yet.
 
 ## License
 
