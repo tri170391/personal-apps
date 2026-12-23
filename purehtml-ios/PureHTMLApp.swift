@@ -13,6 +13,7 @@ struct PureHTMLApp: App {
     @StateObject private var recentsStore = RecentFilesStore()
     @Environment(\.scenePhase) private var scenePhase
     @State private var isLoadingFile = false
+    @State private var isLoadingPage = false
     @State private var showError = false
     @State private var errorMessage = ""
 
@@ -24,7 +25,8 @@ struct PureHTMLApp: App {
                         html: html,
                         baseURL: baseURL,
                         pageZoom: CGFloat(pageZoom),
-                        showControls: $showControls
+                        showControls: $showControls,
+                        isLoading: $isLoadingPage
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea()
@@ -44,6 +46,7 @@ struct PureHTMLApp: App {
                                 htmlContent = nil
                                 baseURL = nil
                                 showControls = false
+                                isLoadingPage = false
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 13, weight: .semibold))
@@ -127,12 +130,23 @@ struct PureHTMLApp: App {
                     )
                 }
 
-                if isLoadingFile {
-                    Color.black.opacity(0.35)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                    ProgressView()
-                        .tint(.white)
+                if isLoadingFile || isLoadingPage {
+                    ZStack {
+                        Color.black
+                            .ignoresSafeArea()
+
+                        VStack(spacing: 16) {
+                            ProgressView()
+                                .progressViewStyle(.circular)
+                                .tint(.white)
+                                .scaleEffect(1.35)
+
+                            Text(isLoadingFile ? "Opening file…" : "Loading page…")
+                                .font(.footnote)
+                                .foregroundStyle(.white.opacity(0.7))
+                        }
+                    }
+                    .transition(.opacity)
                 }
             }
             .fileImporter(
@@ -192,6 +206,7 @@ struct PureHTMLApp: App {
                 if accessed { url.stopAccessingSecurityScopedResource() }
                 baseURL = url.deletingLastPathComponent()
                 showControls = false
+                isLoadingPage = true
                 htmlContent = content
             case .failure(let error):
                 if let recentItem {
@@ -221,7 +236,7 @@ struct PureHTMLApp: App {
         var readError: Error?
         var coordinationError: NSError?
         let coordinator = NSFileCoordinator()
-        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
+        coordinator.coordinate(readingItemAt: url, options: [.forUploading], error: &coordinationError) { coordinatedURL in
             do {
                 data = try Data(contentsOf: coordinatedURL)
             } catch {

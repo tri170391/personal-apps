@@ -24,10 +24,13 @@ import android.webkit.GeolocationPermissions
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -58,6 +61,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var menuButton: ImageButton
     private lateinit var zoomLabel: TextView
     private lateinit var topShade: View
+    private lateinit var loadingOverlay: FrameLayout
 
     private lateinit var recentStore: RecentFilesStore
 
@@ -164,7 +168,7 @@ class MainActivity : ComponentActivity() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0F172A")) }
         setContentView(root)
 
-        webContainer = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0F172A")) }
+        webContainer = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         root.addView(webContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         webView = WebView(this)
@@ -177,6 +181,26 @@ class MainActivity : ComponentActivity() {
 
         buildWelcome()
         buildControls()
+
+        loadingOverlay = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val loadingBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        val loadingBar = ProgressBar(this, null, android.R.attr.progressBarStyleLarge).apply {
+            indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
+        }
+        val loadingLabel = makeText("Loading…", 13f, 0xB3FFFFFF.toInt(), gravity = Gravity.CENTER).apply {
+            setPadding(0, dp(12), 0, 0)
+        }
+        loadingBox.addView(loadingBar)
+        loadingBox.addView(loadingLabel)
+        loadingOverlay.addView(
+            loadingBox,
+            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER)
+        )
+        root.addView(loadingOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        loadingOverlay.visibility = View.GONE
 
         topShade = View(this).apply { setBackgroundColor(Color.parseColor("#0F172A")) }
         root.addView(
@@ -396,7 +420,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
     private fun configureWebView() {
-        webView.setBackgroundColor(Color.WHITE)
+        webView.setBackgroundColor(Color.BLACK)
         val settings = webView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -440,14 +464,26 @@ class MainActivity : ComponentActivity() {
         }
         webView.webViewClient = object : WebViewClient() {
             override fun onPageCommitVisible(view: WebView?, url: String?) {
+                loadingOverlay.visibility = View.GONE
                 applyInjectedStyles()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                loadingOverlay.visibility = View.GONE
                 injectViewportMeta()
                 applyInjectedStyles()
                 view?.postDelayed({ applyInjectedStyles() }, 150)
                 CookieManager.getInstance().flush()
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true) {
+                    loadingOverlay.visibility = View.GONE
+                }
             }
         }
 
@@ -576,6 +612,7 @@ class MainActivity : ComponentActivity() {
     private fun showViewer() {
         welcomeScroll.visibility = View.GONE
         webContainer.visibility = View.VISIBLE
+        loadingOverlay.visibility = View.VISIBLE
         controlsVisible = false
         pill.visibility = View.GONE
         menuButton.visibility = View.VISIBLE
@@ -587,6 +624,7 @@ class MainActivity : ComponentActivity() {
         webView.stopLoading()
         webView.loadUrl("about:blank")
         webContainer.visibility = View.GONE
+        loadingOverlay.visibility = View.GONE
         welcomeScroll.visibility = View.VISIBLE
         controlsVisible = false
         pill.visibility = View.GONE

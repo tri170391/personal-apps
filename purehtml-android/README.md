@@ -52,6 +52,8 @@ with the removed `purehtml-release.p12` must be uninstalled once.
   when a page first calls `navigator.geolocation`. Content-URI pages are loaded with a
   `file:///android_asset/` base URL so they get a potentially trustworthy origin
   (secure-context APIs such as geolocation can run).
+- The WebView base background is black, and a full-screen black loading screen with an
+  indeterminate spinner is shown while a page loads.
 - Other privileged web APIs (camera/mic, file inputs, motion/orientation,
   notifications) are not wired up yet.
 

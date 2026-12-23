@@ -46,15 +46,18 @@ struct WebView: UIViewControllerRepresentable {
     let baseURL: URL?
     let pageZoom: CGFloat
     @Binding var showControls: Bool
+    @Binding var isLoading: Bool
 
     class Coordinator: NSObject, UIScrollViewDelegate, WKNavigationDelegate {
         var lastLoadedHTML: String?
         var webView: WKWebView?
         var safeAreaInsets: UIEdgeInsets = .zero
         @Binding var showControls: Bool
+        @Binding var isLoading: Bool
 
-        init(showControls: Binding<Bool>) {
+        init(showControls: Binding<Bool>, isLoading: Binding<Bool>) {
             _showControls = showControls
+            _isLoading = isLoading
         }
 
         var savedZoom: Double {
@@ -96,17 +99,39 @@ struct WebView: UIViewControllerRepresentable {
             }
         }
 
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            isLoading = true
+        }
+
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            isLoading = true
             resetTopInset()
             applyZoom()
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            isLoading = false
             resetTopInset()
             applyZoom()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 self.applyZoom()
             }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            isLoading = false
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            didFailProvisionalNavigation navigation: WKNavigation!,
+            withError error: Error
+        ) {
+            isLoading = false
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            isLoading = false
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -123,12 +148,12 @@ struct WebView: UIViewControllerRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(showControls: $showControls)
+        Coordinator(showControls: $showControls, isLoading: $isLoading)
     }
 
     func makeUIViewController(context: Context) -> UIViewController {
         let vc = SafeAreaHostingController()
-        vc.view.backgroundColor = .clear
+        vc.view.backgroundColor = .black
         vc.onSafeAreaChange = { [weak coordinator = context.coordinator] insets in
             coordinator?.applySafeAreaInsets(insets)
         }
@@ -158,6 +183,10 @@ struct WebView: UIViewControllerRepresentable {
 
         let webView = WKWebView(frame: vc.view.bounds, configuration: config)
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        webView.isOpaque = false
+        webView.backgroundColor = .black
+        webView.scrollView.backgroundColor = .black
+        webView.underPageBackgroundColor = .black
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.delegate = context.coordinator
         webView.navigationDelegate = context.coordinator
