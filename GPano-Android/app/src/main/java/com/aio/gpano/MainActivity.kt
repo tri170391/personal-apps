@@ -825,7 +825,7 @@ private fun buildProcessJob(context: android.content.Context, item: InputItem, t
           command -v "${'$'}tool" >/dev/null 2>&1 || { echo "Missing required command: ${'$'}tool"; exit 42; }
         done
 
-        echo "GPANO_DIAGNOSTICS: GPano Android source version=0.2.19"
+        echo "GPANO_DIAGNOSTICS: GPano Android source version=0.2.20"
         echo "GPANO_DIAGNOSTICS: input=${'$'}SRC"
         echo "GPANO_DIAGNOSTICS: output directory=${'$'}OUT"
         echo "GPANO_DIAGNOSTICS: hugin_executor=$(command -v hugin_executor)"

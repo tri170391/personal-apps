@@ -6,7 +6,7 @@ GPano Android is the Android counterpart to GPano Windows. It is a separate appl
 |---|---|
 | App name | GPano Android |
 | Application ID | `com.aio.gpano` |
-| Version | `0.2.19` |
+| Version | `0.2.20` |
 | ABI | `arm64-v8a` |
 | Runtime | Prebuilt Debian Trixie ARM64 + Android PRoot engine |
 | Image scope | JPEG/TIFF input; JPEG output |
@@ -20,6 +20,7 @@ GPano Android ports the original Termux GPano 1.1.29 processing UI to a download
 - PRoot: existing Android engine from [`oonid/pr`](https://github.com/oonid/pr), integrated through its `:proot-engine` Android library.
 - Processing tools: Debian `hugin-tools` and Enblend. Hugin writes the final JPEG and its embedded GPano metadata.
 - Runtime behavior: first launch downloads the versioned rootfs archive from the public DSH-artifacts Google Drive folder, verifies its SHA-256, extracts it and deletes the downloaded archive. Subsequent launches use the installed runtime offline. The APK contains only a small runtime manifest, not the rootfs. No APT, Termux installation or package installation occurs on the device.
+- Orientation: landscape-only, with sensor-driven normal/reverse landscape rotation (a 180° flip). The Activity handles orientation and screen-size configuration changes so an in-progress batch is not recreated by the flip.
 
 The upstream engine supplies the Android-native PRoot executable, loader, `pr-cli`, and PTY JNI bridge. GPano Android implements its `ProotHost` interface and uses `ProotLauncher` to run `pr-cli login aio-gpano`. The fixed rootfs is placed in the directory layout expected by `pr-cli`:
 
@@ -147,6 +148,12 @@ The existing runtime smoke test does not prove full Hugin processing or storage-
 - Legacy Windows batch/PowerShell build, signing setup, cleanup and source-packaging scripts were removed in the GitHub Actions migration.
 - Runtime artifacts are now produced by reusable GitHub workflows and retained through Actions caches/artifacts.
 - The Android workflow now delivers only the signed release APK; source archives and debug/unsigned APK artifacts are no longer produced.
+
+## v0.2.20 — reverse-landscape rotation
+
+- Allowed the landscape UI to flip between normal and reverse landscape (180°) on tablets and other devices that support it, using `sensorLandscape` while still blocking portrait orientation.
+- Declared `orientation|screenSize` configuration handling on `MainActivity` so a 180° flip does not recreate the Activity or discard in-progress UI/batch state.
+- No runtime or rootfs changes; an existing installed runtime is reused.
 
 ## v0.2.19 — renamed to GPano Android
 

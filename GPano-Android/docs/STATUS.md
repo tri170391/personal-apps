@@ -27,6 +27,7 @@
 - Runtime launcher using `ProotHost` and `ProotLauncher`, not direct ProcessBuilder execution of PRoot.
 - Source commit lock and SHA-256 build manifest generation.
 - Android build-time temporary paths and cancellation cleanup using `files/temp`.
+- Landscape orientation uses sensor-driven normal/reverse landscape rotation (180°), with orientation/screen-size configuration changes handled without Activity recreation.
 
 ## Build and CI
 
