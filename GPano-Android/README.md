@@ -111,7 +111,7 @@ See [`docs/STATUS.md`](docs/STATUS.md).
 
 GitHub Actions has built the Debian rootfs, the pinned PRoot engine and the signed release APK successfully. The release APK is verified with `apksigner` before upload. This is the only APK artifact delivered.
 
-The user confirmed that the v0.2.18 release was tested on the Lenovo Legion Y700 and worked successfully, including installation, runtime download/extraction and the panorama-processing flow. The v0.2.19 rename build is CI-verified and has not yet been separately device-tested.
+The user confirmed that the v0.2.18 release was tested on the Lenovo Legion Y700 and worked successfully, including installation, runtime download/extraction and the panorama-processing flow. The v0.2.19 rename build and v0.2.20 rotation build are CI-verified; device confirmation of v0.2.20's 180-degree rotation is pending.
 
 Dedicated edge-case verification is still useful for multi-image batches, cancellation, force-stop recovery, SAF/MediaStore publication and the intermittent metadata-stage failure. Those are not established by the successful primary path alone.
 
@@ -154,6 +154,7 @@ The existing runtime smoke test does not prove full Hugin processing or storage-
 - Allowed the landscape UI to flip between normal and reverse landscape (180°) on tablets and other devices that support it, using `sensorLandscape` while still blocking portrait orientation.
 - Declared `orientation|screenSize` configuration handling on `MainActivity` so a 180° flip does not recreate the Activity or discard in-progress UI/batch state.
 - No runtime or rootfs changes; an existing installed runtime is reused.
+- CI run [52272643758](https://github.com/tri170391/personal-apps/actions/runs/52272643758) passed for commit `22178f1`; the signed APK is `GPano-Android-0.2.20-release.apk`.
 
 ## v0.2.19 — renamed to GPano Android
 
