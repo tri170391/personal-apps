@@ -53,35 +53,33 @@ pub struct DecodedImage {
 
 /// Decode an 8-bit JPEG and apply EXIF Orientation so the result is upright.
 pub fn decode_upright_jpeg(bytes: &[u8], orientation: u16) -> Result<DecodedImage, ImageError> {
-    let mut decoder = jpeg_decoder::Decoder::new(bytes);
-    let pixels = decoder
-        .decode()
-        .map_err(|error| ImageError::Decode(error.to_string()))?;
-    let info = decoder
-        .info()
-        .ok_or_else(|| ImageError::Decode("missing image info".into()))?;
-    let width = info.width as u32;
-    let height = info.height as u32;
-    let rgb = match info.pixel_format {
-        jpeg_decoder::PixelFormat::RGB24 => {
-            if pixels.len() != width as usize * height as usize * 3 {
-                return Err(ImageError::UnsupportedPixelFormat);
-            }
-            pixels
-        }
-        jpeg_decoder::PixelFormat::L8 => {
-            if pixels.len() != width as usize * height as usize {
-                return Err(ImageError::UnsupportedPixelFormat);
-            }
-            let mut rgb = Vec::with_capacity(pixels.len() * 3);
-            for value in pixels {
-                rgb.extend_from_slice(&[value, value, value]);
-            }
-            rgb
-        }
-        _ => return Err(ImageError::UnsupportedPixelFormat),
-    };
+    let (width, height, rgb) = decode_jpeg_rgb(bytes)?;
     apply_orientation(DecodedImage { width, height, rgb }, orientation)
+}
+
+fn decode_jpeg_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), ImageError> {
+    let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut decoder = mozjpeg::Decompress::new_mem(bytes).map_err(|e| e.to_string())?;
+        decoder.dct_method(mozjpeg::DctMethod::IntegerSlow);
+        let mut started = decoder.rgb().map_err(|e| e.to_string())?;
+        let width = started.width() as u32;
+        let height = started.height() as u32;
+        let rgb = started
+            .read_scanlines::<u8>()
+            .map_err(|e| e.to_string())?;
+        started.finish().map_err(|e| e.to_string())?;
+        Ok::<_, String>((width, height, rgb))
+    }));
+    match decoded {
+        Ok(Ok((width, height, rgb))) => {
+            if rgb.len() != width as usize * height as usize * 3 {
+                return Err(ImageError::UnsupportedPixelFormat);
+            }
+            Ok((width, height, rgb))
+        }
+        Ok(Err(error)) => Err(ImageError::Decode(error)),
+        Err(_) => Err(ImageError::Decode("the JPEG decoder aborted".into())),
+    }
 }
 
 fn apply_orientation(mut image: DecodedImage, orientation: u16) -> Result<DecodedImage, ImageError> {
@@ -197,23 +195,23 @@ pub fn encode_jpeg_v1(image: &LinearImage) -> Result<Vec<u8>, ImageError> {
         rgb.push(linear_to_srgb8(pixel[1]));
         rgb.push(linear_to_srgb8(pixel[2]));
     }
-    let mut output = Vec::new();
-    let mut encoder = jpeg_encoder::Encoder::new(&mut output, 95);
-    encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
-    encoder.set_optimized_huffman_tables(true);
-    let output_profile = srgb_profile_icc()?;
-    encoder
-        .add_icc_profile(&output_profile)
-        .map_err(|error| ImageError::Encode(error.to_string()))?;
-    encoder
-        .encode(
-            &rgb,
-            width,
-            height,
-            jpeg_encoder::ColorType::Rgb,
-        )
-        .map_err(|error| ImageError::Encode(error.to_string()))?;
-    Ok(output)
+    let encoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut encoder = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_RGB);
+        encoder.set_size(width as usize, height as usize);
+        encoder.set_quality(95.0);
+        encoder.set_chroma_sampling_pixel_sizes((1, 1), (1, 1));
+        encoder.set_optimize_coding(true);
+        let output_profile = srgb_profile_icc().map_err(|error| error.to_string())?;
+        let mut started = encoder.start_compress(Vec::new()).map_err(|e| e.to_string())?;
+        started.write_icc_profile(&output_profile);
+        started.write_scanlines(&rgb).map_err(|e| e.to_string())?;
+        started.finish().map_err(|e| e.to_string())
+    }));
+    match encoded {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(error)) => Err(ImageError::Encode(error)),
+        Err(_) => Err(ImageError::Encode("the JPEG encoder aborted".into())),
+    }
 }
 
 /// Decode, EWA-resample and encode the projected view. This pixel pipeline

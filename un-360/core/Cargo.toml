@@ -13,6 +13,8 @@ crate-type = ["rlib", "staticlib"]
 [dependencies]
 roxmltree = "0.20"
 thiserror = "2"
-jpeg-decoder = "0.3"
-jpeg-encoder = "0.7"
+mozjpeg = { version = "0.10.13", default-features = false }
 lcms2 = { version = "6.3", default-features = false, features = ["static"] }
+
+[dev-dependencies]
+jpeg-encoder = "0.7"
