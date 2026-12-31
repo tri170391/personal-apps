@@ -294,13 +294,14 @@ fn malformed_xmp_and_metadata_segment_lengths_are_handled_without_panicking() {
     for (cut, _) in xmp.char_indices().step_by(29) {
         let _ = strip_gpano_from_xmp(&xmp[..cut]);
     }
-    for bad in [
-        "",
-        "<",
-        "<x:xmpmeta",
+    let malformed = vec![
+        String::new(),
+        "<".to_string(),
+        "<x:xmpmeta".to_string(),
         format!("<x:xmpmeta xmlns:GPano=\"{GPANO_NAMESPACE}\">"),
         format!("<x:xmpmeta xmlns:GPano=\"{GPANO_NAMESPACE}\"><rdf:RDF></rdf:RDF>"),
-    ] {
+    ];
+    for bad in malformed {
         let _ = strip_gpano_from_xmp(&bad);
     }
     let encoded = encode_plain(32, 16);
