@@ -276,7 +276,6 @@ const LINEAR_TILE_BYTES: usize =
 const LINEAR_TILE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const PREFILTER_TILE_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MIN_PREFILTER_EDGE: usize = 4;
-const MAX_PREFILTER_LEVELS: usize = 3;
 const PREFILTER_BAND_ROWS: usize = 64;
 const PREFILTER_BAND_BYTES: usize = 16 * 1024 * 1024;
 
@@ -385,10 +384,24 @@ impl LinearTileCache {
         let mut prefilter_levels = Vec::new();
         let mut current_width = width;
         let mut current_height = height;
-        for _ in 0..MAX_PREFILTER_LEVELS {
+        loop {
             let level_width = current_width.div_ceil(2);
             let level_height = current_height.div_ceil(2);
             if level_width < MIN_PREFILTER_EDGE || level_height < MIN_PREFILTER_EDGE {
+                break;
+            }
+            let scale_x = width as f64 / level_width as f64;
+            let scale_y = height as f64 / level_height as f64;
+            let max_region_width = if level_width > LINEAR_TILE_EDGE {
+                (LINEAR_TILE_EDGE as f64 * scale_x)
+                    .min(width as f64)
+                    .ceil()
+            } else {
+                width as f64
+            };
+            let one_row_bytes =
+                max_region_width * scale_y.ceil() * 3.0 * std::mem::size_of::<f32>() as f64;
+            if one_row_bytes > PREFILTER_BAND_BYTES as f64 {
                 break;
             }
             let tiles_x = level_width.div_ceil(LINEAR_TILE_EDGE);
@@ -397,8 +410,8 @@ impl LinearTileCache {
                 info: PrefilterLevel {
                     width: level_width,
                     height: level_height,
-                    scale_x: width as f64 / level_width as f64,
-                    scale_y: height as f64 / level_height as f64,
+                    scale_x,
+                    scale_y,
                 },
                 tiles: (0..tiles_x * tiles_y).map(|_| None).collect(),
                 tiles_x,
@@ -1547,10 +1560,12 @@ mod tests {
         let full = decoded.to_linear_srgb();
         let mut cache = LinearTileCache::new(decoded, None).unwrap();
         let levels = cache.prefilter_levels();
-        assert_eq!(levels.len(), 3);
+        assert_eq!(levels.len(), 5);
         assert_eq!((levels[0].width, levels[0].height), (65, 49));
         assert_eq!((levels[1].width, levels[1].height), (33, 25));
         assert_eq!((levels[2].width, levels[2].height), (17, 13));
+        assert_eq!((levels[3].width, levels[3].height), (9, 7));
+        assert_eq!((levels[4].width, levels[4].height), (5, 4));
         for (level_index, level) in levels.iter().enumerate() {
             for level_y in 0..level.height {
                 for level_x in 0..level.width {
@@ -1577,7 +1592,7 @@ mod tests {
     }
 
     #[test]
-    fn wide_view_uses_prefilter_and_matches_three_level_pyramid() {
+    fn wide_view_uses_prefilter_and_matches_reference_pyramid() {
         let width = 400usize;
         let height = 200usize;
         let mut rgb = Vec::with_capacity(width * height * 3);
@@ -1597,29 +1612,25 @@ mod tests {
             rgb,
         };
         let full = decoded.to_linear_srgb();
+        let mut cache = LinearTileCache::new(decoded, None).unwrap();
+        let cache_levels = cache.prefilter_levels();
+        assert_eq!(cache_levels.len(), 6);
         let mut levels = Vec::new();
-        let mut level_width = width;
-        let mut level_height = height;
-        for _ in 0..3 {
-            level_width = level_width.div_ceil(2);
-            level_height = level_height.div_ceil(2);
-            let scale_x = width as f64 / level_width as f64;
-            let scale_y = height as f64 / level_height as f64;
-            let mut level = LinearImage::new(level_width, level_height);
-            for level_y in 0..level_height {
-                for level_x in 0..level_width {
-                    level.pixels[level_y * level_width + level_x] = box_average(
+        for info in &cache_levels {
+            let mut level = LinearImage::new(info.width, info.height);
+            for level_y in 0..info.height {
+                for level_x in 0..info.width {
+                    level.pixels[level_y * info.width + level_x] = box_average(
                         &full,
-                        level_x as f64 * scale_x,
-                        level_y as f64 * scale_y,
-                        scale_x,
-                        scale_y,
+                        level_x as f64 * info.scale_x,
+                        level_y as f64 * info.scale_y,
+                        info.scale_x,
+                        info.scale_y,
                     );
                 }
             }
             levels.push(level);
         }
-        assert_eq!(levels.len(), 3);
         let mut reference = PyramidReferenceSource {
             base: full,
             levels,
@@ -1640,8 +1651,6 @@ mod tests {
             "the selected view did not exceed the prefilter threshold"
         );
 
-        let mut cache = LinearTileCache::new(decoded, None).unwrap();
-        assert_eq!(cache.prefilter_levels().len(), 3);
         let actual = render_ewa_with_source_progress(
             &geometry,
             &view,
