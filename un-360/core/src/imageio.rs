@@ -247,6 +247,35 @@ const LINEAR_TILE_EDGE: usize = 512;
 const LINEAR_TILE_BYTES: usize =
     LINEAR_TILE_EDGE * LINEAR_TILE_EDGE * 3 * std::mem::size_of::<f32>();
 const LINEAR_TILE_CACHE_BYTES: usize = 64 * 1024 * 1024;
+const PREFILTER_TILE_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const MIN_PREFILTER_EDGE: usize = 4;
+
+fn area_weights(
+    start: f64,
+    scale: f64,
+    region_start: usize,
+    region_end: usize,
+) -> Vec<(usize, f32)> {
+    let end = start + scale;
+    let first = start.floor() as i64;
+    let last = end.ceil() as i64;
+    let mut parts: Vec<(usize, f64)> = Vec::new();
+    for cell in first..last {
+        let overlap = end.min((cell + 1) as f64) - start.max(cell as f64);
+        if overlap <= 0.0 || cell < region_start as i64 || cell >= region_end as i64 {
+            continue;
+        }
+        parts.push((cell as usize - region_start, overlap));
+    }
+    let total: f64 = parts.iter().map(|(_, weight)| *weight).sum();
+    if total <= 0.0 {
+        return Vec::new();
+    }
+    parts
+        .into_iter()
+        .map(|(index, weight)| (index, (weight / total) as f32))
+        .collect()
+}
 
 struct TempRgbFile {
     file: File,
@@ -283,6 +312,14 @@ struct LinearTileCache {
     tiles_x: usize,
     tile_count: usize,
     capacity: usize,
+    prefilter_width: usize,
+    prefilter_height: usize,
+    prefilter_scale_x: f64,
+    prefilter_scale_y: f64,
+    prefilter_tiles: Vec<Option<LinearTile>>,
+    prefilter_tiles_x: usize,
+    prefilter_tile_count: usize,
+    prefilter_capacity: usize,
     clock: u64,
 }
 
@@ -293,20 +330,7 @@ impl LinearTileCache {
         if image.rgb.len() != width * height * 3 {
             return Err(ImageError::UnsupportedPixelFormat);
         }
-        let converter = LinearConverter::new(icc)?;
-        let tiles_x = width.div_ceil(LINEAR_TILE_EDGE);
-        let tiles_y = height.div_ceil(LINEAR_TILE_EDGE);
-        Ok(Self {
-            source: RgbSource::Memory(image.rgb),
-            width,
-            height,
-            converter,
-            tiles: (0..tiles_x * tiles_y).map(|_| None).collect(),
-            tiles_x,
-            tile_count: 0,
-            capacity: (LINEAR_TILE_CACHE_BYTES / LINEAR_TILE_BYTES).max(1),
-            clock: 0,
-        })
+        Self::from_source(RgbSource::Memory(image.rgb), width, height, icc)
     }
 
     fn from_file(
@@ -315,11 +339,36 @@ impl LinearTileCache {
         height: usize,
         icc: Option<&[u8]>,
     ) -> Result<Self, ImageError> {
+        Self::from_source(RgbSource::File(file), width, height, icc)
+    }
+
+    fn from_source(
+        source: RgbSource,
+        width: usize,
+        height: usize,
+        icc: Option<&[u8]>,
+    ) -> Result<Self, ImageError> {
         let converter = LinearConverter::new(icc)?;
         let tiles_x = width.div_ceil(LINEAR_TILE_EDGE);
         let tiles_y = height.div_ceil(LINEAR_TILE_EDGE);
+        let prefilter_enabled = width >= MIN_PREFILTER_EDGE && height >= MIN_PREFILTER_EDGE;
+        let (prefilter_width, prefilter_height, prefilter_scale_x, prefilter_scale_y) =
+            if prefilter_enabled {
+                let level_width = width.div_ceil(2);
+                let level_height = height.div_ceil(2);
+                (
+                    level_width,
+                    level_height,
+                    width as f64 / level_width as f64,
+                    height as f64 / level_height as f64,
+                )
+            } else {
+                (0, 0, 1.0, 1.0)
+            };
+        let prefilter_tiles_x = prefilter_width.div_ceil(LINEAR_TILE_EDGE);
+        let prefilter_tiles_y = prefilter_height.div_ceil(LINEAR_TILE_EDGE);
         Ok(Self {
-            source: RgbSource::File(file),
+            source,
             width,
             height,
             converter,
@@ -327,11 +376,31 @@ impl LinearTileCache {
             tiles_x,
             tile_count: 0,
             capacity: (LINEAR_TILE_CACHE_BYTES / LINEAR_TILE_BYTES).max(1),
+            prefilter_width,
+            prefilter_height,
+            prefilter_scale_x,
+            prefilter_scale_y,
+            prefilter_tiles: (0..prefilter_tiles_x * prefilter_tiles_y)
+                .map(|_| None)
+                .collect(),
+            prefilter_tiles_x,
+            prefilter_tile_count: 0,
+            prefilter_capacity: if prefilter_enabled {
+                (PREFILTER_TILE_CACHE_BYTES / LINEAR_TILE_BYTES).max(1)
+            } else {
+                0
+            },
             clock: 0,
         })
     }
 
-    fn read_tile_rgb(&mut self, x0: usize, y0: usize, width: usize, height: usize) -> Result<Vec<u8>, String> {
+    fn read_region_rgb(
+        &mut self,
+        x0: usize,
+        y0: usize,
+        width: usize,
+        height: usize,
+    ) -> Result<Vec<u8>, String> {
         match &mut self.source {
             RgbSource::Memory(rgb) => {
                 let mut tile = Vec::with_capacity(width * height * 3);
@@ -366,11 +435,85 @@ impl LinearTileCache {
         }
         let tile_width = (self.width - x0).min(LINEAR_TILE_EDGE);
         let tile_height = (self.height - y0).min(LINEAR_TILE_EDGE);
-        let rgb = self.read_tile_rgb(x0, y0, tile_width, tile_height)?;
+        let rgb = self.read_region_rgb(x0, y0, tile_width, tile_height)?;
         let pixels = self
             .converter
             .convert(&rgb)
             .map_err(|error| error.to_string())?;
+        Ok(LinearTile {
+            used: 0,
+            width: tile_width,
+            pixels,
+        })
+    }
+
+    fn load_prefilter_tile(
+        &mut self,
+        tile_x: usize,
+        tile_y: usize,
+    ) -> Result<LinearTile, String> {
+        if self.prefilter_width == 0 {
+            return Err("the prefilter level is unavailable".into());
+        }
+        let x0 = tile_x * LINEAR_TILE_EDGE;
+        let y0 = tile_y * LINEAR_TILE_EDGE;
+        if x0 >= self.prefilter_width || y0 >= self.prefilter_height {
+            return Err(format!("prefilter tile ({tile_x}, {tile_y}) outside the image"));
+        }
+        let tile_width = (self.prefilter_width - x0).min(LINEAR_TILE_EDGE);
+        let tile_height = (self.prefilter_height - y0).min(LINEAR_TILE_EDGE);
+        let source_x0 = (x0 as f64 * self.prefilter_scale_x).floor() as usize;
+        let source_x1 = (((x0 + tile_width) as f64 * self.prefilter_scale_x).ceil() as usize)
+            .min(self.width);
+        let source_y0 = (y0 as f64 * self.prefilter_scale_y).floor() as usize;
+        let source_y1 = (((y0 + tile_height) as f64 * self.prefilter_scale_y).ceil() as usize)
+            .min(self.height);
+        if source_x1 <= source_x0 || source_y1 <= source_y0 {
+            return Err(format!("prefilter tile ({tile_x}, {tile_y}) has no source region"));
+        }
+        let region_width = source_x1 - source_x0;
+        let region_height = source_y1 - source_y0;
+        let rgb = self.read_region_rgb(source_x0, source_y0, region_width, region_height)?;
+        let linear = self
+            .converter
+            .convert(&rgb)
+            .map_err(|error| error.to_string())?;
+        let x_parts: Vec<Vec<(usize, f32)>> = (0..tile_width)
+            .map(|x| {
+                area_weights(
+                    (x0 + x) as f64 * self.prefilter_scale_x,
+                    self.prefilter_scale_x,
+                    source_x0,
+                    source_x1,
+                )
+            })
+            .collect();
+        let y_parts: Vec<Vec<(usize, f32)>> = (0..tile_height)
+            .map(|y| {
+                area_weights(
+                    (y0 + y) as f64 * self.prefilter_scale_y,
+                    self.prefilter_scale_y,
+                    source_y0,
+                    source_y1,
+                )
+            })
+            .collect();
+        let mut pixels = Vec::with_capacity(tile_width * tile_height);
+        for y_parts in &y_parts {
+            for x_parts in &x_parts {
+                let mut sum = [0.0_f32; 3];
+                for &(source_y, weight_y) in y_parts {
+                    for &(source_x, weight_x) in x_parts {
+                        let pixel = linear[source_y * region_width + source_x];
+                        let weight = weight_x * weight_y;
+                        sum[0] += pixel[0] * weight;
+                        sum[1] += pixel[1] * weight;
+                        sum[2] += pixel[2] * weight;
+                    }
+                }
+                pixels.push(sum);
+            }
+        }
         Ok(LinearTile {
             used: 0,
             width: tile_width,
@@ -386,6 +529,18 @@ impl LinearSource for LinearTileCache {
 
     fn height(&self) -> usize {
         self.height
+    }
+
+    fn prefilter_level(&self) -> Option<crate::resample::PrefilterLevel> {
+        if self.prefilter_width == 0 {
+            return None;
+        }
+        Some(crate::resample::PrefilterLevel {
+            width: self.prefilter_width,
+            height: self.prefilter_height,
+            scale_x: self.prefilter_scale_x,
+            scale_y: self.prefilter_scale_y,
+        })
     }
 
     fn sample(&mut self, x: usize, y: usize) -> Result<[f32; 3], String> {
@@ -421,6 +576,42 @@ impl LinearSource for LinearTileCache {
         }
         self.tiles[index] = Some(tile);
         self.tile_count += 1;
+        Ok(pixel)
+    }
+
+    fn sample_prefilter(&mut self, x: usize, y: usize) -> Result<[f32; 3], String> {
+        if x >= self.prefilter_width || y >= self.prefilter_height {
+            return Err(format!("prefilter sample ({x}, {y}) outside the image"));
+        }
+        let tile_x = x / LINEAR_TILE_EDGE;
+        let tile_y = y / LINEAR_TILE_EDGE;
+        let index = tile_y * self.prefilter_tiles_x + tile_x;
+        self.clock = self.clock.wrapping_add(1);
+        let now = self.clock;
+        let local_x = x - tile_x * LINEAR_TILE_EDGE;
+        let local_y = y - tile_y * LINEAR_TILE_EDGE;
+        if let Some(tile) = self.prefilter_tiles[index].as_mut() {
+            tile.used = now;
+            return Ok(tile.pixels[local_y * tile.width + local_x]);
+        }
+
+        let mut tile = self.load_prefilter_tile(tile_x, tile_y)?;
+        tile.used = now;
+        let pixel = tile.pixels[local_y * tile.width + local_x];
+        if self.prefilter_tile_count >= self.prefilter_capacity {
+            if let Some((oldest, _)) = self
+                .prefilter_tiles
+                .iter()
+                .enumerate()
+                .filter_map(|(index, tile)| tile.as_ref().map(|tile| (index, tile.used)))
+                .min_by_key(|(_, used)| *used)
+            {
+                self.prefilter_tiles[oldest] = None;
+                self.prefilter_tile_count -= 1;
+            }
+        }
+        self.prefilter_tiles[index] = Some(tile);
+        self.prefilter_tile_count += 1;
         Ok(pixel)
     }
 }
@@ -853,6 +1044,76 @@ mod tests {
         }
     }
 
+    fn box_average(
+        image: &LinearImage,
+        x0: f64,
+        y0: f64,
+        scale_x: f64,
+        scale_y: f64,
+    ) -> [f32; 3] {
+        let x1 = x0 + scale_x;
+        let y1 = y0 + scale_y;
+        let mut sum = [0.0_f64; 3];
+        let mut total = 0.0_f64;
+        for cell_y in y0.floor() as usize..y1.ceil() as usize {
+            let wy = (y1.min((cell_y + 1) as f64) - y0.max(cell_y as f64)).max(0.0);
+            if wy <= 0.0 || cell_y >= image.height {
+                continue;
+            }
+            for cell_x in x0.floor() as usize..x1.ceil() as usize {
+                let wx = (x1.min((cell_x + 1) as f64) - x0.max(cell_x as f64)).max(0.0);
+                if wx <= 0.0 || cell_x >= image.width {
+                    continue;
+                }
+                let pixel = image.pixels[cell_y * image.width + cell_x];
+                let weight = wx * wy;
+                sum[0] += pixel[0] as f64 * weight;
+                sum[1] += pixel[1] as f64 * weight;
+                sum[2] += pixel[2] as f64 * weight;
+                total += weight;
+            }
+        }
+        if total > 0.0 {
+            [(sum[0] / total) as f32, (sum[1] / total) as f32, (sum[2] / total) as f32]
+        } else {
+            [0.0; 3]
+        }
+    }
+
+    struct PyramidReferenceSource {
+        base: LinearImage,
+        level: LinearImage,
+        prefilter_calls: usize,
+    }
+
+    impl crate::resample::LinearSource for PyramidReferenceSource {
+        fn width(&self) -> usize {
+            self.base.width
+        }
+
+        fn height(&self) -> usize {
+            self.base.height
+        }
+
+        fn sample(&mut self, x: usize, y: usize) -> Result<[f32; 3], String> {
+            Ok(self.base.pixels[y * self.base.width + x])
+        }
+
+        fn prefilter_level(&self) -> Option<crate::resample::PrefilterLevel> {
+            Some(crate::resample::PrefilterLevel {
+                width: self.level.width,
+                height: self.level.height,
+                scale_x: self.base.width as f64 / self.level.width as f64,
+                scale_y: self.base.height as f64 / self.level.height as f64,
+            })
+        }
+
+        fn sample_prefilter(&mut self, x: usize, y: usize) -> Result<[f32; 3], String> {
+            self.prefilter_calls += 1;
+            Ok(self.level.pixels[y * self.level.width + x])
+        }
+    }
+
     #[test]
     fn orientation_six_rotates_clockwise() {
         let rgb = vec![
@@ -1144,5 +1405,128 @@ mod tests {
         .unwrap();
         assert_eq!(fallback, baseline);
         let _ = std::fs::remove_dir_all(missing.parent().unwrap());
+    }
+
+    #[test]
+    fn prefilter_samples_match_area_average_for_odd_dimensions() {
+        use crate::resample::LinearSource as _;
+
+        let width = 129usize;
+        let height = 97usize;
+        let mut rgb = Vec::with_capacity(width * height * 3);
+        for y in 0..height {
+            for x in 0..width {
+                let value = ((x * 19 + y * 31) % 256) as u8;
+                rgb.extend_from_slice(&[
+                    value,
+                    value.wrapping_add(53),
+                    value.wrapping_add(107),
+                ]);
+            }
+        }
+        let decoded = DecodedImage {
+            width: width as u32,
+            height: height as u32,
+            rgb,
+        };
+        let full = decoded.to_linear_srgb();
+        let mut cache = LinearTileCache::new(decoded, None).unwrap();
+        let level = cache.prefilter_level().unwrap();
+        assert_eq!(level.width, width.div_ceil(2));
+        assert_eq!(level.height, height.div_ceil(2));
+        for level_y in 0..level.height {
+            for level_x in 0..level.width {
+                let expected = box_average(
+                    &full,
+                    level_x as f64 * level.scale_x,
+                    level_y as f64 * level.scale_y,
+                    level.scale_x,
+                    level.scale_y,
+                );
+                let actual = cache.sample_prefilter(level_x, level_y).unwrap();
+                for channel in 0..3 {
+                    assert!(
+                        (actual[channel] - expected[channel]).abs() < 1e-5,
+                        "prefilter mismatch at ({level_x}, {level_y}) channel {channel}: {actual:?} vs {expected:?}"
+                    );
+                }
+            }
+        }
+        assert!(cache.prefilter_tile_count <= cache.prefilter_capacity);
+    }
+
+    #[test]
+    fn wide_view_uses_prefilter_and_matches_two_level_reference() {
+        let width = 400usize;
+        let height = 200usize;
+        let mut rgb = Vec::with_capacity(width * height * 3);
+        for y in 0..height {
+            for x in 0..width {
+                let value = ((x * 11 + y * 23) % 256) as u8;
+                rgb.extend_from_slice(&[
+                    value,
+                    value.wrapping_add(41),
+                    value.wrapping_add(83),
+                ]);
+            }
+        }
+        let decoded = DecodedImage {
+            width: width as u32,
+            height: height as u32,
+            rgb,
+        };
+        let full = decoded.to_linear_srgb();
+        let mut level = LinearImage::new(width / 2, height / 2);
+        for level_y in 0..level.height {
+            for level_x in 0..level.width {
+                level.pixels[level_y * level.width + level_x] = box_average(
+                    &full,
+                    level_x as f64 * 2.0,
+                    level_y as f64 * 2.0,
+                    2.0,
+                    2.0,
+                );
+            }
+        }
+        let mut reference = PyramidReferenceSource {
+            base: full,
+            level,
+            prefilter_calls: 0,
+        };
+        let geometry = geometry_for(width as u32, height as u32);
+        let view = View::from_euler(0.0, 0.0, 0.0, 150.0_f64.to_radians(), Aspect::R16x9);
+        let expected = render_ewa_with_source_progress(
+            &geometry,
+            &view,
+            &mut reference,
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        assert!(
+            reference.prefilter_calls > 0,
+            "the selected view did not exceed the prefilter threshold"
+        );
+
+        let mut cache = LinearTileCache::new(decoded, None).unwrap();
+        let actual = render_ewa_with_source_progress(
+            &geometry,
+            &view,
+            &mut cache,
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        assert!(cache.prefilter_tile_count > 0);
+        assert_eq!(actual.width, expected.width);
+        assert_eq!(actual.height, expected.height);
+        for (actual, expected) in actual.pixels.iter().zip(&expected.pixels) {
+            for channel in 0..3 {
+                assert!(
+                    (actual[channel] - expected[channel]).abs() < 1e-4,
+                    "prefilter render mismatch: {actual:?} vs {expected:?}"
+                );
+            }
+        }
     }
 }

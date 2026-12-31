@@ -69,7 +69,32 @@ pub(crate) trait LinearSource {
     fn width(&self) -> usize;
     fn height(&self) -> usize;
     fn sample(&mut self, x: usize, y: usize) -> Result<[f32; 3], String>;
+
+    /// Optional single prefilter level, expressed as area averages of the
+    /// full-resolution linear source. The reference LinearImage path has none.
+    fn prefilter_level(&self) -> Option<PrefilterLevel> {
+        None
+    }
+
+    fn sample_prefilter(&mut self, x: usize, y: usize) -> Result<[f32; 3], String> {
+        Err(format!("no prefilter sample at ({x}, {y})"))
+    }
 }
+
+/// Geometry of a prefilter level in source pixels. A level sample at (x, y)
+/// covers source coordinates [x * scale_x, (x + 1) * scale_x) and the
+/// equivalent y interval, averaged in linear light.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PrefilterLevel {
+    pub width: usize,
+    pub height: usize,
+    pub scale_x: f64,
+    pub scale_y: f64,
+}
+
+/// Footprint support above which a prefilter level is used (tentatively 16
+/// source pixels in the design).
+pub(crate) const PREFILTER_SUPPORT_THRESHOLD: f64 = 16.0;
 
 impl LinearSource for &LinearImage {
     fn width(&self) -> usize {
@@ -195,6 +220,7 @@ where
     }
     let orientation = view.orientation.to_mat3();
     let support = EWA_LANCZOS_SHARP_SUPPORT;
+    let prefilter_level = source.prefilter_level();
     let mut row = vec![[0.0_f32; 3]; plan.width as usize];
 
     for output_y in 0..plan.height {
@@ -209,43 +235,60 @@ where
                 .ok_or_else(|| {
                     ResampleError::InvalidMapping(format!("at ({output_x}, {output_y})"))
                 })?;
-            let inverse_det = mapping.jacobian[0][0] * mapping.jacobian[1][1]
-                - mapping.jacobian[0][1] * mapping.jacobian[1][0];
-            if !inverse_det.is_finite() || inverse_det.abs() < 1e-18 {
+            let mut j00 = mapping.jacobian[0][0];
+            let mut j01 = mapping.jacobian[0][1];
+            let mut j10 = mapping.jacobian[1][0];
+            let mut j11 = mapping.jacobian[1][1];
+            let base_det = j00 * j11 - j01 * j10;
+            if !base_det.is_finite() || base_det.abs() < 1e-18 {
                 return Err(ResampleError::InvalidMapping(format!(
                     "singular Jacobian at ({output_x}, {output_y})"
                 )));
             }
-            let inverse_det = 1.0 / inverse_det;
-            let j00 = mapping.jacobian[0][0];
-            let j01 = mapping.jacobian[0][1];
-            let j10 = mapping.jacobian[1][0];
-            let j11 = mapping.jacobian[1][1];
+            let base_extent_x = support * (j00 * j00 + j01 * j01).sqrt();
+            let base_extent_y = support * (j10 * j10 + j11 * j11).sqrt();
+            let use_prefilter = prefilter_level.is_some()
+                && base_extent_x.max(base_extent_y) > PREFILTER_SUPPORT_THRESHOLD;
+            let mut point_x = mapping.point.x;
+            let mut point_y = mapping.point.y;
+            let (active_width, active_height) = if use_prefilter {
+                let level = prefilter_level.expect("checked above");
+                point_x /= level.scale_x;
+                point_y /= level.scale_y;
+                j00 /= level.scale_x;
+                j01 /= level.scale_x;
+                j10 /= level.scale_y;
+                j11 /= level.scale_y;
+                (level.width, level.height)
+            } else {
+                (source_width, source_height)
+            };
+            let inverse_det = 1.0 / (j00 * j11 - j01 * j10);
             let extent_x = support * (j00 * j00 + j01 * j01).sqrt();
             let extent_y = support * (j10 * j10 + j11 * j11).sqrt();
-            let min_source_x = (mapping.point.x - extent_x - 0.5).floor() as i64;
-            let max_source_x = (mapping.point.x + extent_x - 0.5).ceil() as i64;
-            let min_source_y = (mapping.point.y - extent_y - 0.5).floor() as i64;
-            let max_source_y = (mapping.point.y + extent_y - 0.5).ceil() as i64;
+            let min_source_x = (point_x - extent_x - 0.5).floor() as i64;
+            let max_source_x = (point_x + extent_x - 0.5).ceil() as i64;
+            let min_source_y = (point_y - extent_y - 0.5).floor() as i64;
+            let max_source_y = (point_y + extent_y - 0.5).ceil() as i64;
 
             let mut sum = [0.0_f32; 3];
             let mut weight_sum = 0.0_f32;
             for source_y in min_source_y..=max_source_y {
-                if source_y < 0 || source_y >= source_height as i64 {
+                if source_y < 0 || source_y >= active_height as i64 {
                     continue;
                 }
-                let e_y = source_y as f64 + 0.5 - mapping.point.y;
+                let e_y = source_y as f64 + 0.5 - point_y;
                 for source_x in min_source_x..=max_source_x {
                     if !geometry.wraps_longitude
-                        && (source_x < 0 || source_x >= source_width as i64)
+                        && (source_x < 0 || source_x >= active_width as i64)
                     {
                         continue;
                     }
                     let mut wrapped_x = source_x;
                     if geometry.wraps_longitude {
-                        wrapped_x = source_x.rem_euclid(source_width as i64);
+                        wrapped_x = source_x.rem_euclid(active_width as i64);
                     }
-                    let e_x = source_x as f64 + 0.5 - mapping.point.x;
+                    let e_x = source_x as f64 + 0.5 - point_x;
                     let u_x = (j11 * e_x - j01 * e_y) * inverse_det;
                     let u_y = (-j10 * e_x + j00 * e_y) * inverse_det;
                     let radius = (u_x * u_x + u_y * u_y).sqrt();
@@ -256,9 +299,12 @@ where
                     if weight == 0.0 {
                         continue;
                     }
-                    let sample = source
-                        .sample(wrapped_x as usize, source_y as usize)
-                        .map_err(ResampleError::Source)?;
+                    let sample = if use_prefilter {
+                        source.sample_prefilter(wrapped_x as usize, source_y as usize)
+                    } else {
+                        source.sample(wrapped_x as usize, source_y as usize)
+                    }
+                    .map_err(ResampleError::Source)?;
                     sum[0] += sample[0] * weight;
                     sum[1] += sample[1] * weight;
                     sum[2] += sample[2] * weight;
