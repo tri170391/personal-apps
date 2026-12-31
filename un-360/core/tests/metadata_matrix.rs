@@ -1,5 +1,7 @@
 use un360_core::gpano::GPANO_NAMESPACE;
-use un360_core::metadata::{rewrite_jpeg_metadata, strip_gpano_from_xmp};
+use un360_core::metadata::{
+    normalize_exif_orientation, rewrite_jpeg_metadata, strip_gpano_from_xmp,
+};
 use un360_core::{
     decode_preview_rgba, export_jpeg, probe_jpeg, rgb8_to_srgb8, Aspect, GeometryError,
     PanoGeometry, SourceError, View,
@@ -312,5 +314,49 @@ fn malformed_xmp_and_metadata_segment_lengths_are_handled_without_panicking() {
         let _ = probe_jpeg(&broken);
         let _ = PanoGeometry::from_jpeg(&broken);
         let _ = rewrite_jpeg_metadata(&broken, &encoded);
+    }
+}
+
+fn exif_orientation_payload(orientation: u16) -> Vec<u8> {
+    let mut tiff = Vec::new();
+    tiff.extend_from_slice(b"II");
+    tiff.extend_from_slice(&42u16.to_le_bytes());
+    tiff.extend_from_slice(&8u32.to_le_bytes());
+    tiff.extend_from_slice(&1u16.to_le_bytes());
+    tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+    tiff.extend_from_slice(&3u16.to_le_bytes());
+    tiff.extend_from_slice(&1u32.to_le_bytes());
+    tiff.extend_from_slice(&orientation.to_le_bytes());
+    tiff.extend_from_slice(&[0, 0]);
+    tiff.extend_from_slice(&0u32.to_le_bytes());
+    let mut payload = b"Exif\0\0".to_vec();
+    payload.extend_from_slice(&tiff);
+    payload
+}
+
+#[test]
+fn malformed_exif_orientation_is_handled_without_panicking() {
+    let payload = exif_orientation_payload(6);
+    let normalized = normalize_exif_orientation(&payload).expect("valid EXIF");
+    assert_eq!(&normalized[normalized.len() - 8..normalized.len() - 6], &[1, 0]);
+
+    for cut in 0..payload.len() {
+        let _ = normalize_exif_orientation(&payload[..cut]);
+    }
+    for index in 0..payload.len() {
+        let mut mutated = payload.clone();
+        mutated[index] ^= 0xFF;
+        let _ = normalize_exif_orientation(&mutated);
+    }
+    let tiff_start = 6;
+    for offset in [0u32, 1, 2, 4, payload.len() as u32, u32::MAX] {
+        let mut mutated = payload.clone();
+        mutated[tiff_start + 4..tiff_start + 8].copy_from_slice(&offset.to_le_bytes());
+        let _ = normalize_exif_orientation(&mutated);
+    }
+    for count in [0u16, 1, 0xFFFF] {
+        let mut mutated = payload.clone();
+        mutated[tiff_start + 8..tiff_start + 10].copy_from_slice(&count.to_le_bytes());
+        let _ = normalize_exif_orientation(&mutated);
     }
 }
