@@ -5,11 +5,13 @@
 //! shader and paints the state it receives back.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use un360_core::{
-    focal_35mm_equiv_from_hfov, hfov_from_35mm_equiv, Aspect, PanoGeometry, SourcePoint, View,
+    export_jpeg, focal_35mm_equiv_from_hfov, hfov_from_35mm_equiv, Aspect, PanoGeometry, SourcePoint,
+    View,
 };
 
 const DEFAULT_FOCAL_35MM: f64 = 24.0;
@@ -82,6 +84,7 @@ pub struct FootprintResult {
 }
 
 struct Session {
+    source_path: String,
     geometry: PanoGeometry,
     aspect: Aspect,
     view: View,
@@ -90,6 +93,8 @@ struct Session {
 
 static NEXT_SESSION_ID: AtomicU32 = AtomicU32::new(1);
 static SESSIONS: OnceLock<Mutex<HashMap<u32, Session>>> = OnceLock::new();
+static NEXT_EXPORT_ID: AtomicU32 = AtomicU32::new(1);
+static EXPORT_JOBS: OnceLock<Mutex<HashMap<u32, ExportJob>>> = OnceLock::new();
 
 fn sessions() -> &'static Mutex<HashMap<u32, Session>> {
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -236,6 +241,7 @@ pub fn editor_open(path: String, aspect: String) -> EditorOpenResult {
     };
     let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     let session = Session {
+        source_path: path,
         geometry,
         aspect,
         view: initial.clone(),
@@ -256,6 +262,28 @@ pub fn editor_open(path: String, aspect: String) -> EditorOpenResult {
             error: Some("editor session storage is unavailable".into()),
         }
     }
+}
+
+fn suggested_output_name(source_path: &str) -> String {
+    let stem = Path::new(source_path)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("un360");
+    format!("{stem}-un360.jpg")
+}
+
+/// Suggested filename for the exported flat image for this session.
+#[flutter_rust_bridge::frb(sync)]
+pub fn editor_suggested_filename(session_id: u32) -> String {
+    let store = match sessions().lock() {
+        Ok(store) => store,
+        Err(_) => return String::new(),
+    };
+    store
+        .get(&session_id)
+        .map(|session| suggested_output_name(&session.source_path))
+        .unwrap_or_default()
 }
 
 /// Pan by a screen-space drag in pixels. Content follows the finger; positive
@@ -503,3 +531,282 @@ pub fn editor_footprint(session_id: u32, samples_per_edge: u32) -> FootprintResu
         error: None,
     }
 }
+
+#[derive(Debug, Clone)]
+pub struct ExportStartResult {
+    pub job_id: Option<u32>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExportStatus {
+    pub job_id: u32,
+    pub phase: String,
+    pub progress: f64,
+    pub done: bool,
+    pub cancelled: bool,
+    pub error: Option<String>,
+    pub output_path: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub byte_len: u32,
+    pub suggested_name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExportStatusResult {
+    pub status: Option<ExportStatus>,
+    pub error: Option<String>,
+}
+
+struct ExportJobState {
+    phase: String,
+    progress: f64,
+    done: bool,
+    cancelled: bool,
+    error: Option<String>,
+    output_path: Option<String>,
+    width: u32,
+    height: u32,
+    byte_len: u32,
+    suggested_name: String,
+}
+
+struct ExportJob {
+    state: Arc<Mutex<ExportJobState>>,
+    cancel: Arc<AtomicBool>,
+}
+
+fn export_jobs() -> &'static Mutex<HashMap<u32, ExportJob>> {
+    EXPORT_JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn editor_export_start(session_id: u32, output_path: String) -> ExportStartResult {
+    let session = {
+        let store = match sessions().lock() {
+            Ok(store) => store,
+            Err(_) => {
+                return ExportStartResult {
+                    job_id: None,
+                    error: Some("editor session storage is unavailable".into()),
+                }
+            }
+        };
+        match store.get(&session_id) {
+            Some(session) => (
+                session.source_path.clone(),
+                session.geometry.clone(),
+                session.view.clone(),
+            ),
+            None => {
+                return ExportStartResult {
+                    job_id: None,
+                    error: Some("editor session is not open".into()),
+                }
+            }
+        }
+    };
+    let (source_path, geometry, view) = session;
+    if output_path.is_empty() {
+        return ExportStartResult {
+            job_id: None,
+            error: Some("an output path is required".into()),
+        };
+    }
+    if Path::new(&output_path) == Path::new(&source_path) {
+        return ExportStartResult {
+            job_id: None,
+            error: Some("refusing to overwrite the source file".into()),
+        };
+    }
+    let Some(plan) = geometry.plan_output(&view) else {
+        return ExportStartResult {
+            job_id: None,
+            error: Some("the current view has no native-resolution export".into()),
+        };
+    };
+    let suggested_name = suggested_output_name(&source_path);
+    let job_id = NEXT_EXPORT_ID.fetch_add(1, Ordering::Relaxed);
+    let state = Arc::new(Mutex::new(ExportJobState {
+        phase: "Preparing".into(),
+        progress: 0.0,
+        done: false,
+        cancelled: false,
+        error: None,
+        output_path: Some(output_path.clone()),
+        width: plan.width,
+        height: plan.height,
+        byte_len: 0,
+        suggested_name: suggested_name.clone(),
+    }));
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut jobs) = export_jobs().lock() {
+        jobs.insert(
+            job_id,
+            ExportJob {
+                state: state.clone(),
+                cancel: cancel.clone(),
+            },
+        );
+    } else {
+        return ExportStartResult {
+            job_id: None,
+            error: Some("export job storage is unavailable".into()),
+        };
+    }
+
+    let job_state = state;
+    std::thread::spawn(move || {
+        let update = |phase: &str, progress: f64| {
+            if let Ok(mut current) = job_state.lock() {
+                current.phase = phase.to_string();
+                current.progress = progress;
+            }
+        };
+
+        let result = (|| -> Result<(u32, bool), String> {
+            update("Reading source", 0.05);
+            let bytes = std::fs::read(&source_path).map_err(|error| {
+                format!("cannot read source: {error}")
+            })?;
+            if cancel.load(Ordering::Relaxed) {
+                return Ok((0, true));
+            }
+            update("Rendering and encoding", 0.15);
+            let encoded = export_jpeg(&geometry, &view, &bytes)
+                .map_err(|error| error.to_string())?;
+            if cancel.load(Ordering::Relaxed) {
+                return Ok((0, true));
+            }
+            update("Writing file", 0.90);
+            let final_path = PathBuf::from(&output_path);
+            if let Some(parent) = final_path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| format!("cannot create output directory: {error}"))?;
+            }
+            let file_name = final_path
+                .file_name()
+                .ok_or_else(|| "output path has no filename".to_string())?;
+            let temporary_path = final_path.with_file_name(format!(
+                ".{}.part",
+                file_name.to_string_lossy()
+            ));
+            std::fs::write(&temporary_path, &encoded).map_err(|error| {
+                format!("cannot write output: {error}")
+            })?;
+            std::fs::rename(&temporary_path, &final_path).map_err(|error| {
+                let _ = std::fs::remove_file(&temporary_path);
+                format!("cannot finalise output: {error}")
+            })?;
+            if cancel.load(Ordering::Relaxed) {
+                let _ = std::fs::remove_file(&final_path);
+                return Ok((0, true));
+            }
+            Ok((encoded.len() as u32, false))
+        })();
+
+        if let Ok(mut current) = job_state.lock() {
+            match result {
+                Ok((byte_len, true)) => {
+                    current.progress = 1.0;
+                    current.done = true;
+                    current.cancelled = true;
+                    current.phase = "Cancelled".into();
+                }
+                Ok((byte_len, false)) => {
+                    current.byte_len = byte_len;
+                    current.progress = 1.0;
+                    current.done = true;
+                    current.phase = "Done".into();
+                }
+                Err(error) => {
+                    current.done = true;
+                    current.error = Some(error);
+                    current.phase = "Failed".into();
+                }
+            }
+        }
+    });
+
+    ExportStartResult {
+        job_id: Some(job_id),
+        error: None,
+    }
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn editor_export_status(job_id: u32) -> ExportStatusResult {
+    let jobs = match export_jobs().lock() {
+        Ok(jobs) => jobs,
+        Err(_) => {
+            return ExportStatusResult {
+                status: None,
+                error: Some("export job storage is unavailable".into()),
+            }
+        }
+    };
+    let Some(job) = jobs.get(&job_id) else {
+        return ExportStatusResult {
+            status: None,
+            error: Some("export job does not exist".into()),
+        };
+    };
+    let state = match job.state.lock() {
+        Ok(state) => state,
+        Err(_) => {
+            return ExportStatusResult {
+                status: None,
+                error: Some("export job state is unavailable".into()),
+            }
+        }
+    };
+    ExportStatusResult {
+        status: Some(ExportStatus {
+            job_id,
+            phase: state.phase.clone(),
+            progress: state.progress,
+            done: state.done,
+            cancelled: state.cancelled,
+            error: state.error.clone(),
+            output_path: state.output_path.clone(),
+            width: state.width,
+            height: state.height,
+            byte_len: state.byte_len,
+            suggested_name: state.suggested_name.clone(),
+        }),
+        error: None,
+    }
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn editor_export_cancel(job_id: u32) -> bool {
+    let jobs = match export_jobs().lock() {
+        Ok(jobs) => jobs,
+        Err(_) => return false,
+    };
+    let Some(job) = jobs.get(&job_id) else {
+        return false;
+    };
+    job.cancel.store(true, Ordering::Relaxed);
+    if let Ok(mut state) = job.state.lock() {
+        if !state.done {
+            state.phase = "Cancelling".into();
+        }
+    }
+    true
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn editor_export_cleanup(job_id: u32) -> bool {
+    let mut jobs = match export_jobs().lock() {
+        Ok(jobs) => jobs,
+        Err(_) => return false,
+    };
+    let can_remove = jobs.get(&job_id).is_some();
+    if can_remove {
+        jobs.remove(&job_id);
+    }
+    can_remove
+}
+
