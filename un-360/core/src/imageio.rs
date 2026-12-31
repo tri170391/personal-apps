@@ -24,6 +24,8 @@ use crate::LinearImage;
 
 /// Upper bound for a decoded source image before any scanline allocation.
 pub const MAX_DECODE_PIXELS: u64 = 100_000_000;
+/// Upper bound for an output plan before the encoder is started.
+pub const MAX_OUTPUT_PIXELS: u64 = 100_000_000;
 
 #[derive(Debug, Error)]
 pub enum ImageError {
@@ -46,6 +48,12 @@ pub enum ImageError {
     DimensionTooLarge,
     #[error("source image is too large: {width}x{height} pixels; the supported limit is {max_pixels} pixels")]
     SourceTooLarge {
+        width: u32,
+        height: u32,
+        max_pixels: u64,
+    },
+    #[error("output image is too large: {width}x{height} pixels; the supported limit is {max_pixels} pixels")]
+    OutputTooLarge {
         width: u32,
         height: u32,
         max_pixels: u64,
@@ -112,6 +120,17 @@ fn validate_decode_dimensions(width: u32, height: u32) -> Result<(), ImageError>
             width,
             height,
             max_pixels: MAX_DECODE_PIXELS,
+        });
+    }
+    Ok(())
+}
+
+fn validate_output_dimensions(width: u32, height: u32) -> Result<(), ImageError> {
+    if width as u64 * height as u64 > MAX_OUTPUT_PIXELS {
+        return Err(ImageError::OutputTooLarge {
+            width,
+            height,
+            max_pixels: MAX_OUTPUT_PIXELS,
         });
     }
     Ok(())
@@ -829,6 +848,10 @@ fn render_jpeg_pixels_with_progress_context(
         return Err(ImageError::Cancelled);
     }
     progress(0.0);
+    let plan = geometry
+        .plan_output(view)
+        .ok_or(ImageError::Resample(ResampleError::NoOutputPlan))?;
+    validate_output_dimensions(plan.width, plan.height)?;
     let icc = probe_jpeg(source_jpeg)?.icc_profile;
     let orientation = geometry.exif_orientation;
     let mut temp_source: Option<(TempRgbFile, u32, u32)> = None;
@@ -873,9 +896,6 @@ fn render_jpeg_pixels_with_progress_context(
         return Err(ImageError::Cancelled);
     }
     progress(0.25);
-    let plan = geometry
-        .plan_output(view)
-        .ok_or(ImageError::Resample(ResampleError::NoOutputPlan))?;
     let mut encoder = start_jpeg_encoder_v1(plan.width as usize, plan.height as usize)?;
     let failed = Cell::new(false);
     let encoder_error: RefCell<Option<String>> = RefCell::new(None);
@@ -1282,6 +1302,29 @@ mod tests {
         let huge = patch_sof_dimensions(jpeg, 10_001, 10_000);
         let error = decode_upright_jpeg(&huge, 1).unwrap_err();
         assert!(matches!(error, ImageError::SourceTooLarge { .. }));
+    }
+
+    #[test]
+    fn oversized_output_plan_is_rejected_before_decode() {
+        validate_output_dimensions(10_000, 10_000).unwrap();
+        assert!(matches!(
+            validate_output_dimensions(10_001, 10_000),
+            Err(ImageError::OutputTooLarge { max_pixels, .. }) if max_pixels == MAX_OUTPUT_PIXELS
+        ));
+
+        let mut geometry = geometry_for(320, 160);
+        geometry.full_w = 110_000.0;
+        geometry.full_h = 55_000.0;
+        let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+        let plan = geometry.plan_output(&view).unwrap();
+        assert!(
+            plan.width as u64 * plan.height as u64 > MAX_OUTPUT_PIXELS,
+            "the selected geometry did not produce an oversized plan"
+        );
+
+        let jpeg = encode_jpeg_v1(&LinearImage::constant(320, 160, [0.2, 0.5, 0.8])).unwrap();
+        let error = render_jpeg_pixels(&geometry, &view, &jpeg).unwrap_err();
+        assert!(matches!(error, ImageError::OutputTooLarge { .. }));
     }
 
     #[test]
