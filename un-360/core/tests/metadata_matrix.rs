@@ -256,3 +256,31 @@ fn embedded_adobe_rgb_profile_is_applied_in_preview_and_export() {
         );
     }
 }
+
+#[test]
+fn truncated_and_corrupted_jpegs_are_handled_without_panicking() {
+    let jpeg = encode_plain(96, 48);
+    let mut cases = Vec::new();
+    for cut in (0..jpeg.len()).step_by(23) {
+        cases.push(jpeg[..cut].to_vec());
+    }
+    cases.push(jpeg.clone());
+    for index in [
+        0usize,
+        1,
+        2,
+        3,
+        7,
+        jpeg.len() / 3,
+        jpeg.len() / 2,
+        jpeg.len().saturating_sub(2),
+    ] {
+        let mut corrupted = jpeg.clone();
+        corrupted[index] ^= 0x5A;
+        cases.push(corrupted);
+    }
+    for case in cases {
+        let _ = probe_jpeg(&case);
+        let _ = decode_preview_rgba(&case, 1, 64);
+    }
+}
