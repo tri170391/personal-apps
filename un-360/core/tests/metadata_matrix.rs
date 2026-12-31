@@ -1,4 +1,5 @@
 use un360_core::gpano::GPANO_NAMESPACE;
+use un360_core::metadata::{rewrite_jpeg_metadata, strip_gpano_from_xmp};
 use un360_core::{
     decode_preview_rgba, export_jpeg, probe_jpeg, rgb8_to_srgb8, Aspect, GeometryError,
     PanoGeometry, SourceError, View,
@@ -282,5 +283,33 @@ fn truncated_and_corrupted_jpegs_are_handled_without_panicking() {
     for case in cases {
         let _ = probe_jpeg(&case);
         let _ = decode_preview_rgba(&case, 1, 64);
+    }
+}
+
+#[test]
+fn malformed_xmp_and_metadata_segment_lengths_are_handled_without_panicking() {
+    let plain = encode_plain(64, 32);
+    let xmp = gpano_xmp(64, 32);
+    let with_gpano = insert_after_soi(&plain, &[xmp_segment(&xmp)]);
+    for (cut, _) in xmp.char_indices().step_by(29) {
+        let _ = strip_gpano_from_xmp(&xmp[..cut]);
+    }
+    for bad in [
+        "",
+        "<",
+        "<x:xmpmeta",
+        format!("<x:xmpmeta xmlns:GPano=\"{GPANO_NAMESPACE}\">"),
+        format!("<x:xmpmeta xmlns:GPano=\"{GPANO_NAMESPACE}\"><rdf:RDF></rdf:RDF>"),
+    ] {
+        let _ = strip_gpano_from_xmp(&bad);
+    }
+    let encoded = encode_plain(32, 16);
+    let _ = rewrite_jpeg_metadata(&with_gpano, &encoded);
+    for length in [0u16, 1, 2, 0xFFFF] {
+        let mut broken = with_gpano.clone();
+        broken[4..6].copy_from_slice(&length.to_be_bytes());
+        let _ = probe_jpeg(&broken);
+        let _ = PanoGeometry::from_jpeg(&broken);
+        let _ = rewrite_jpeg_metadata(&broken, &encoded);
     }
 }
