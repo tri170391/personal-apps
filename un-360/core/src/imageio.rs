@@ -22,6 +22,9 @@ use crate::resample::{
 use crate::view::View;
 use crate::LinearImage;
 
+/// Upper bound for a decoded source image before any scanline allocation.
+pub const MAX_DECODE_PIXELS: u64 = 100_000_000;
+
 #[derive(Debug, Error)]
 pub enum ImageError {
     #[error("JPEG decode failed: {0}")]
@@ -41,6 +44,12 @@ pub enum ImageError {
     },
     #[error("image dimension exceeds the JPEG encoder limit")]
     DimensionTooLarge,
+    #[error("source image is too large: {width}x{height} pixels; the supported limit is {max_pixels} pixels")]
+    SourceTooLarge {
+        width: u32,
+        height: u32,
+        max_pixels: u64,
+    },
     #[error("preview maximum edge must be greater than zero")]
     InvalidPreviewMaxEdge,
     #[error("export cancelled")]
@@ -70,16 +79,20 @@ pub fn decode_upright_jpeg(bytes: &[u8], orientation: u16) -> Result<DecodedImag
 
 fn decode_jpeg_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), ImageError> {
     let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut decoder = mozjpeg::Decompress::new_mem(bytes).map_err(|e| e.to_string())?;
+        let mut decoder =
+            mozjpeg::Decompress::new_mem(bytes).map_err(|e| ImageError::Decode(e.to_string()))?;
         decoder.dct_method(mozjpeg::DctMethod::IntegerSlow);
-        let mut started = decoder.rgb().map_err(|e| e.to_string())?;
+        let mut started = decoder.rgb().map_err(|e| ImageError::Decode(e.to_string()))?;
         let width = started.width() as u32;
         let height = started.height() as u32;
+        validate_decode_dimensions(width, height)?;
         let rgb = started
             .read_scanlines::<u8>()
-            .map_err(|e| e.to_string())?;
-        started.finish().map_err(|e| e.to_string())?;
-        Ok::<_, String>((width, height, rgb))
+            .map_err(|e| ImageError::Decode(e.to_string()))?;
+        started
+            .finish()
+            .map_err(|e| ImageError::Decode(e.to_string()))?;
+        Ok::<_, ImageError>((width, height, rgb))
     }));
     match decoded {
         Ok(Ok((width, height, rgb))) => {
@@ -88,9 +101,20 @@ fn decode_jpeg_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), ImageError> {
             }
             Ok((width, height, rgb))
         }
-        Ok(Err(error)) => Err(ImageError::Decode(error)),
+        Ok(Err(error)) => Err(error),
         Err(_) => Err(ImageError::Decode("the JPEG decoder aborted".into())),
     }
+}
+
+fn validate_decode_dimensions(width: u32, height: u32) -> Result<(), ImageError> {
+    if width as u64 * height as u64 > MAX_DECODE_PIXELS {
+        return Err(ImageError::SourceTooLarge {
+            width,
+            height,
+            max_pixels: MAX_DECODE_PIXELS,
+        });
+    }
+    Ok(())
 }
 
 static NEXT_SOURCE_TEMP: AtomicU64 = AtomicU64::new(0);
@@ -128,6 +152,7 @@ fn decode_upright_jpeg_to_temp_file(
         let mut started = decoder.rgb().map_err(|e| e.to_string())?;
         let width = started.width();
         let height = started.height();
+        validate_decode_dimensions(width as u32, height as u32).map_err(|e| e.to_string())?;
         let line_width = width * 3;
         const BAND_ROWS: usize = 16;
         let mut band = vec![0u8; BAND_ROWS * line_width];
@@ -1203,6 +1228,47 @@ mod tests {
             assert!((pixel[1] - 0.5).abs() < 0.02);
             assert!((pixel[2] - 0.8).abs() < 0.02);
         }
+    }
+
+    fn patch_sof_dimensions(mut jpeg: Vec<u8>, width: u16, height: u16) -> Vec<u8> {
+        let mut pos = 2usize;
+        while pos + 4 <= jpeg.len() {
+            assert_eq!(jpeg[pos], 0xFF, "expected a marker");
+            while pos < jpeg.len() && jpeg[pos] == 0xFF {
+                pos += 1;
+            }
+            let marker = jpeg[pos];
+            pos += 1;
+            if marker == 0xDA || marker == 0xD9 {
+                break;
+            }
+            if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+                continue;
+            }
+            let length = u16::from_be_bytes([jpeg[pos], jpeg[pos + 1]]) as usize;
+            if marker == 0xC0 || marker == 0xC2 {
+                let payload_start = pos + 2;
+                jpeg[payload_start + 1..payload_start + 3].copy_from_slice(&height.to_be_bytes());
+                jpeg[payload_start + 3..payload_start + 5].copy_from_slice(&width.to_be_bytes());
+                return jpeg;
+            }
+            pos += length;
+        }
+        panic!("no SOF marker found");
+    }
+
+    #[test]
+    fn oversized_source_is_rejected_before_scanline_allocation() {
+        validate_decode_dimensions(10_000, 10_000).unwrap();
+        assert!(matches!(
+            validate_decode_dimensions(10_001, 10_000),
+            Err(ImageError::SourceTooLarge { max_pixels, .. }) if max_pixels == MAX_DECODE_PIXELS
+        ));
+
+        let jpeg = encode_jpeg_v1(&LinearImage::constant(64, 32, [0.2, 0.5, 0.8])).unwrap();
+        let huge = patch_sof_dimensions(jpeg, 10_001, 10_000);
+        let error = decode_upright_jpeg(&huge, 1).unwrap_err();
+        assert!(matches!(error, ImageError::SourceTooLarge { .. }));
     }
 
     #[test]
