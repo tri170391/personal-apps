@@ -130,3 +130,12 @@ jobs:
             un-360/app/dist/un-360-android-arm64-release.apk.sha256
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload signed release APK to DSH-artifacts
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: ./.github/actions/upload-to-drive
+        with:
+          source: un-360/app/dist/un-360-android-arm64-release.apk
+          destination: Un-360/Un-360-android-arm64-release.apk
+          rclone_config_b64: ${{ secrets.RCLONE_CONFIG_B64 }}
+          folder_id: ${{ secrets.GDRIVE_ARTIFACTS_FOLDER_ID }}
