@@ -3,11 +3,13 @@
 
 use thiserror::Error;
 
-use crate::colour::{rgb8_to_linear_srgb, rgb8_to_srgb8, srgb_profile_icc, ColourError};
+use crate::colour::{
+    rgb8_to_linear_srgb, rgb8_to_srgb8, srgb_profile_icc, ColourError, LinearConverter,
+};
 use crate::gpano::PanoGeometry;
 use crate::jpeg::{probe_jpeg, JpegError};
 use crate::metadata::{rewrite_jpeg_metadata, MetadataError};
-use crate::resample::{render_ewa_with_progress, ResampleError};
+use crate::resample::{render_ewa_with_source_progress, LinearSource, ResampleError};
 use crate::view::View;
 use crate::LinearImage;
 
@@ -175,6 +177,127 @@ fn srgb_lut() -> [f32; 256] {
     lut
 }
 
+const LINEAR_TILE_EDGE: usize = 512;
+const LINEAR_TILE_BYTES: usize =
+    LINEAR_TILE_EDGE * LINEAR_TILE_EDGE * 3 * std::mem::size_of::<f32>();
+const LINEAR_TILE_CACHE_BYTES: usize = 64 * 1024 * 1024;
+
+struct LinearTile {
+    used: u64,
+    width: usize,
+    pixels: Vec<[f32; 3]>,
+}
+
+/// Lazy linear-light source cache. The decoded RGB8 image and one reusable
+/// colour transform stay in memory; 512x512 linear tiles are converted on
+/// demand under a bounded LRU budget. This avoids holding a second, full
+/// f32 source image during export.
+struct LinearTileCache {
+    rgb: Vec<u8>,
+    width: usize,
+    height: usize,
+    converter: LinearConverter,
+    tiles: Vec<Option<LinearTile>>,
+    tiles_x: usize,
+    tile_count: usize,
+    capacity: usize,
+    clock: u64,
+}
+
+impl LinearTileCache {
+    fn new(image: DecodedImage, icc: Option<&[u8]>) -> Result<Self, ImageError> {
+        let width = image.width as usize;
+        let height = image.height as usize;
+        if image.rgb.len() != width * height * 3 {
+            return Err(ImageError::UnsupportedPixelFormat);
+        }
+        let converter = LinearConverter::new(icc)?;
+        let tiles_x = width.div_ceil(LINEAR_TILE_EDGE);
+        let tiles_y = height.div_ceil(LINEAR_TILE_EDGE);
+        Ok(Self {
+            rgb: image.rgb,
+            width,
+            height,
+            converter,
+            tiles: vec![None; tiles_x * tiles_y],
+            tiles_x,
+            tile_count: 0,
+            capacity: (LINEAR_TILE_CACHE_BYTES / LINEAR_TILE_BYTES).max(1),
+            clock: 0,
+        })
+    }
+
+    fn load_tile(&self, tile_x: usize, tile_y: usize) -> Result<LinearTile, String> {
+        let x0 = tile_x * LINEAR_TILE_EDGE;
+        let y0 = tile_y * LINEAR_TILE_EDGE;
+        if x0 >= self.width || y0 >= self.height {
+            return Err(format!("tile ({tile_x}, {tile_y}) outside the image"));
+        }
+        let tile_width = (self.width - x0).min(LINEAR_TILE_EDGE);
+        let tile_height = (self.height - y0).min(LINEAR_TILE_EDGE);
+        let mut rgb = Vec::with_capacity(tile_width * tile_height * 3);
+        for y in y0..y0 + tile_height {
+            let start = (y * self.width + x0) * 3;
+            rgb.extend_from_slice(&self.rgb[start..start + tile_width * 3]);
+        }
+        let pixels = self
+            .converter
+            .convert(&rgb)
+            .map_err(|error| error.to_string())?;
+        Ok(LinearTile {
+            used: 0,
+            width: tile_width,
+            pixels,
+        })
+    }
+}
+
+impl LinearSource for LinearTileCache {
+    fn width(&self) -> usize {
+        self.width
+    }
+
+    fn height(&self) -> usize {
+        self.height
+    }
+
+    fn sample(&mut self, x: usize, y: usize) -> Result<[f32; 3], String> {
+        if x >= self.width || y >= self.height {
+            return Err(format!("source sample ({x}, {y}) outside the image"));
+        }
+        let tile_x = x / LINEAR_TILE_EDGE;
+        let tile_y = y / LINEAR_TILE_EDGE;
+        let index = tile_y * self.tiles_x + tile_x;
+        self.clock = self.clock.wrapping_add(1);
+        let now = self.clock;
+        let local_x = x - tile_x * LINEAR_TILE_EDGE;
+        let local_y = y - tile_y * LINEAR_TILE_EDGE;
+        if let Some(tile) = self.tiles[index].as_mut() {
+            tile.used = now;
+            return Ok(tile.pixels[local_y * tile.width + local_x]);
+        }
+
+        let mut tile = self.load_tile(tile_x, tile_y)?;
+        tile.used = now;
+        let pixel = tile.pixels[local_y * tile.width + local_x];
+        if self.tile_count >= self.capacity {
+            if let Some((oldest, _)) = self
+                .tiles
+                .iter()
+                .enumerate()
+                .filter_map(|(index, tile)| tile.as_ref().map(|tile| (index, tile.used)))
+                .min_by_key(|(_, used)| *used)
+            {
+                self.tiles[oldest] = None;
+                self.tile_count -= 1;
+            }
+        }
+        self.tiles[index] = Some(tile);
+        self.tile_count += 1;
+        Ok(pixel)
+    }
+}
+
 fn linear_to_srgb8(value: f32) -> u8 {
     let value = value.clamp(0.0, 1.0) as f64;
     let encoded = if value <= 0.003_130_8 {
@@ -242,8 +365,9 @@ pub fn render_jpeg_pixels(
 }
 
 /// Pixel pipeline with progress (`0..=1`) and cooperative cancellation.
-/// Decode and colour conversion are checked between phases; EWA render
-/// checks cancellation before every output row.
+/// Decode and source-cache setup are checked before rendering; EWA render
+/// checks cancellation before every output row. Source tiles are converted
+/// from the cached RGB8 decode on demand, so no full f32 source is retained.
 pub fn render_jpeg_pixels_with_progress(
     geometry: &PanoGeometry,
     view: &View,
@@ -269,15 +393,15 @@ pub fn render_jpeg_pixels_with_progress(
         return Err(ImageError::Cancelled);
     }
     progress(0.15);
-    let linear = decoded.to_linear_srgb_managed(icc.as_deref())?;
+    let mut source = LinearTileCache::new(decoded, icc.as_deref())?;
     if cancelled() {
         return Err(ImageError::Cancelled);
     }
     progress(0.25);
-    let output = render_ewa_with_progress(
+    let output = render_ewa_with_source_progress(
         geometry,
         view,
-        &linear,
+        &mut source,
         &mut |fraction| progress(0.25 + fraction * 0.60),
         cancelled,
     )
@@ -285,6 +409,7 @@ pub fn render_jpeg_pixels_with_progress(
         ResampleError::Cancelled => ImageError::Cancelled,
         other => ImageError::Resample(other),
     })?;
+    drop(source);
     progress(0.85);
     if cancelled() {
         return Err(ImageError::Cancelled);
@@ -575,5 +700,72 @@ mod tests {
         assert!(matches!(error, ImageError::Cancelled));
         assert!(calls > 3);
         assert!(stop.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn linear_tile_cache_matches_full_conversion_across_tiles() {
+        use crate::resample::LinearSource as _;
+
+        let width = 520usize;
+        let height = 520usize;
+        let mut rgb = Vec::with_capacity(width * height * 3);
+        for y in 0..height {
+            for x in 0..width {
+                let value = ((x * 17 + y * 29) % 256) as u8;
+                rgb.extend_from_slice(&[
+                    value,
+                    value.wrapping_add(31),
+                    value.wrapping_add(73),
+                ]);
+            }
+        }
+        let decoded = DecodedImage {
+            width: width as u32,
+            height: height as u32,
+            rgb,
+        };
+        let icc = srgb_profile_icc().unwrap();
+        let full = decoded.to_linear_srgb_managed(Some(&icc)).unwrap();
+        let mut cache = LinearTileCache::new(decoded, Some(&icc)).unwrap();
+        cache.capacity = 2;
+        for y in [0, 1, 255, 511, 512, 519] {
+            for x in [0, 1, 255, 511, 512, 519] {
+                let actual = cache.sample(x, y).unwrap();
+                let expected = full.pixels[y * width + x];
+                assert_eq!(actual, expected, "tile cache mismatch at ({x}, {y})");
+            }
+        }
+        assert!(cache.tile_count <= cache.capacity);
+    }
+
+    #[test]
+    fn tile_source_render_matches_full_linear_reference() {
+        let geometry = geometry_for(160, 80);
+        let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+        let mut source = LinearImage::new(160, 80);
+        for y in 0..80 {
+            for x in 0..160 {
+                source.pixels[y * 160 + x] = [
+                    x as f32 / 160.0,
+                    y as f32 / 80.0,
+                    ((x * 3 + y * 5) % 256) as f32 / 255.0,
+                ];
+            }
+        }
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let icc = probe_jpeg(&jpeg).unwrap().icc_profile;
+        let decoded = decode_upright_jpeg(&jpeg, 1).unwrap();
+        let full = decoded.to_linear_srgb_managed(icc.as_deref()).unwrap();
+        let expected = crate::resample::render_ewa(&geometry, &view, &full).unwrap();
+        let mut cache = LinearTileCache::new(decoded, icc.as_deref()).unwrap();
+        let actual = render_ewa_with_source_progress(
+            &geometry,
+            &view,
+            &mut cache,
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(expected, actual);
     }
 }

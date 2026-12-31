@@ -28,6 +28,8 @@ pub enum ResampleError {
     SourceSizeMismatch,
     #[error("invalid source coordinate mapping: {0}")]
     InvalidMapping(String),
+    #[error("source sampling failed: {0}")]
+    Source(String),
 }
 
 /// Linear-light RGB image. Values are unclamped working-space values.
@@ -58,6 +60,31 @@ impl LinearImage {
     #[inline]
     fn get(&self, x: usize, y: usize) -> [f32; 3] {
         self.pixels[y * self.width + x]
+    }
+}
+
+/// Read-only sampling interface used by the EWA loop. The export path can
+/// supply a tile cache instead of a full linear image.
+pub(crate) trait LinearSource {
+    fn width(&self) -> usize;
+    fn height(&self) -> usize;
+    fn sample(&mut self, x: usize, y: usize) -> Result<[f32; 3], String>;
+}
+
+impl LinearSource for &LinearImage {
+    fn width(&self) -> usize {
+        self.width
+    }
+
+    fn height(&self) -> usize {
+        self.height
+    }
+
+    fn sample(&mut self, x: usize, y: usize) -> Result<[f32; 3], String> {
+        if x >= self.width || y >= self.height {
+            return Err(format!("source sample ({x}, {y}) outside the image"));
+        }
+        Ok(self.get(x, y))
     }
 }
 
@@ -103,13 +130,28 @@ pub fn render_ewa_with_progress(
     progress: &mut dyn FnMut(f32),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<LinearImage, ResampleError> {
+    let mut source = source;
+    render_ewa_with_source_progress(geometry, view, &mut source, progress, cancelled)
+}
+
+/// EWA render over any source implementation. Callers can supply a lazy
+/// source tile cache; the public LinearImage wrapper above stays unchanged.
+pub(crate) fn render_ewa_with_source_progress<S: LinearSource>(
+    geometry: &PanoGeometry,
+    view: &View,
+    source: &mut S,
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<LinearImage, ResampleError> {
     if cancelled() {
         return Err(ResampleError::Cancelled);
     }
     let plan = geometry.plan_output(view).ok_or(ResampleError::NoOutputPlan)?;
     let expected_width = geometry.crop_w.round() as usize;
     let expected_height = geometry.crop_h.round() as usize;
-    if source.width != expected_width || source.height != expected_height {
+    let source_width = source.width();
+    let source_height = source.height();
+    if source_width != expected_width || source_height != expected_height {
         return Err(ResampleError::SourceSizeMismatch);
     }
     let _ = (plan.width, plan.height, plan.focal_px);
@@ -148,17 +190,19 @@ pub fn render_ewa_with_progress(
             let mut sum = [0.0_f32; 3];
             let mut weight_sum = 0.0_f32;
             for source_y in min_source_y..=max_source_y {
-                if source_y < 0 || source_y >= source.height as i64 {
+                if source_y < 0 || source_y >= source_height as i64 {
                     continue;
                 }
                 let e_y = source_y as f64 + 0.5 - mapping.point.y;
                 for source_x in min_source_x..=max_source_x {
-                    if !geometry.wraps_longitude && (source_x < 0 || source_x >= source.width as i64) {
+                    if !geometry.wraps_longitude
+                        && (source_x < 0 || source_x >= source_width as i64)
+                    {
                         continue;
                     }
                     let mut wrapped_x = source_x;
                     if geometry.wraps_longitude {
-                        wrapped_x = source_x.rem_euclid(source.width as i64);
+                        wrapped_x = source_x.rem_euclid(source_width as i64);
                     }
                     let e_x = source_x as f64 + 0.5 - mapping.point.x;
                     let u_x = (j11 * e_x - j01 * e_y) * inverse_det;
@@ -171,7 +215,9 @@ pub fn render_ewa_with_progress(
                     if weight == 0.0 {
                         continue;
                     }
-                    let sample = source.get(wrapped_x as usize, source_y as usize);
+                    let sample = source
+                        .sample(wrapped_x as usize, source_y as usize)
+                        .map_err(ResampleError::Source)?;
                     sum[0] += sample[0] * weight;
                     sum[1] += sample[1] * weight;
                     sum[2] += sample[2] * weight;

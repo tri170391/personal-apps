@@ -67,35 +67,58 @@ pub fn rgb8_to_linear_srgb(
     rgb: &[u8],
     icc: Option<&[u8]>,
 ) -> Result<Vec<[f32; 3]>, ColourError> {
-    if rgb.len() % 3 != 0 {
-        return Err(ColourError::InvalidRgbLength(rgb.len()));
+    LinearConverter::new(icc)?.convert(rgb)
+}
+
+/// Reusable source-RGB8 to linear-sRGB converter. The source transform is
+/// built once and can be applied to independent row or tile buffers; a
+/// single transform must not be shared concurrently across threads.
+pub(crate) struct LinearConverter {
+    transform: Option<Transform<u8, [u16; 3]>>,
+    fallback: [f32; 256],
+}
+
+impl LinearConverter {
+    pub(crate) fn new(icc: Option<&[u8]>) -> Result<Self, ColourError> {
+        let transform = match icc {
+            Some(icc) => Some(transform_to_srgb_16(icc)?),
+            None => None,
+        };
+        Ok(Self {
+            transform,
+            fallback: srgb_lut(),
+        })
     }
-    if let Some(icc) = icc {
-        let transform = transform_to_srgb_16(icc)?;
-        let mut srgb16 = vec![[0u16; 3]; rgb.len() / 3];
-        transform.transform_pixels(rgb, &mut srgb16);
-        Ok(srgb16
-            .into_iter()
-            .map(|pixel| {
-                [
-                    srgb16_to_linear(pixel[0]),
-                    srgb16_to_linear(pixel[1]),
-                    srgb16_to_linear(pixel[2]),
-                ]
-            })
-            .collect())
-    } else {
-        let lut = srgb_lut();
-        Ok(rgb
-            .chunks_exact(3)
-            .map(|pixel| {
-                [
-                    lut[pixel[0] as usize],
-                    lut[pixel[1] as usize],
-                    lut[pixel[2] as usize],
-                ]
-            })
-            .collect())
+
+    pub(crate) fn convert(&self, rgb: &[u8]) -> Result<Vec<[f32; 3]>, ColourError> {
+        if rgb.len() % 3 != 0 {
+            return Err(ColourError::InvalidRgbLength(rgb.len()));
+        }
+        if let Some(transform) = &self.transform {
+            let mut srgb16 = vec![[0u16; 3]; rgb.len() / 3];
+            transform.transform_pixels(rgb, &mut srgb16);
+            Ok(srgb16
+                .into_iter()
+                .map(|pixel| {
+                    [
+                        srgb16_to_linear(pixel[0]),
+                        srgb16_to_linear(pixel[1]),
+                        srgb16_to_linear(pixel[2]),
+                    ]
+                })
+                .collect())
+        } else {
+            Ok(rgb
+                .chunks_exact(3)
+                .map(|pixel| {
+                    [
+                        self.fallback[pixel[0] as usize],
+                        self.fallback[pixel[1] as usize],
+                        self.fallback[pixel[2] as usize],
+                    ]
+                })
+                .collect())
+        }
     }
 }
 
@@ -232,5 +255,27 @@ mod tests {
         for (left, right) in tagged.iter().flatten().zip(fallback.iter().flatten()) {
             assert!((left - right).abs() < 0.002);
         }
+    }
+
+    #[test]
+    fn reusable_converter_matches_full_conversion_for_tiles() {
+        let icc = adobe_rgb_icc();
+        let rgb: Vec<u8> = (0..17)
+            .flat_map(|index| {
+                let value = index as u8;
+                [
+                    value.wrapping_mul(11),
+                    value.wrapping_mul(23),
+                    value.wrapping_mul(37),
+                ]
+            })
+            .collect();
+        let converter = LinearConverter::new(Some(&icc)).unwrap();
+        let full = converter.convert(&rgb).unwrap();
+        let mut chunked = Vec::new();
+        for chunk in rgb.chunks(9) {
+            chunked.extend(converter.convert(chunk).unwrap());
+        }
+        assert_eq!(full, chunked);
     }
 }
