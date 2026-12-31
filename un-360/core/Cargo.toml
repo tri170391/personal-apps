@@ -1,0 +1,15 @@
+[package]
+name = "un360_core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Headless geometry, GPano and export core for Un-360"
+publish = false
+
+[lib]
+name = "un360_core"
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+roxmltree = "0.20"
+thiserror = "2"
