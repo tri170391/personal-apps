@@ -18,10 +18,10 @@ android {
 
     defaultConfig {
         applicationId = "com.aio.un360"
-        // The design targets only the latest stable Android API; v1 has no
-        // legacy-OS support. Flutter's target SDK tracks the latest stable
-        // Android API at build time, so minSdk follows the same value.
-        minSdk = flutter.targetSdkVersion
+        // NDK 28.2's sysroot stops at API 35, so Cargokit cannot link when
+        // minSdk is 36; minSdk 35 keeps v1 on the current Android versions
+        // while targetSdk still tracks Flutter's latest stable API.
+        minSdk = 35
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

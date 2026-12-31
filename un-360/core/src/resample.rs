@@ -103,7 +103,7 @@ pub fn render_ewa(
         let y = plan.height as f64 / 2.0 - (output_y as f64 + 0.5);
         for output_x in 0..plan.width {
             let x = (output_x as f64 + 0.5) - plan.width as f64 / 2.0;
-            let mapping = map_output_pixel(geometry, view, &plan, orientation, x, y)
+            let mapping = map_output_pixel(geometry, &plan, orientation, x, y)
                 .ok_or_else(|| ResampleError::InvalidMapping(format!("at ({output_x}, {output_y})"))) ?;
             let inverse_det = mapping.jacobian[0][0] * mapping.jacobian[1][1]
                 - mapping.jacobian[0][1] * mapping.jacobian[1][0];
@@ -178,7 +178,6 @@ struct PixelMapping {
 
 fn map_output_pixel(
     geometry: &PanoGeometry,
-    view: &View,
     plan: &OutputPlan,
     orientation: [[f64; 3]; 3],
     x: f64,
