@@ -479,7 +479,7 @@ class _EditorScreenState extends State<EditorScreen> {
           _infoRow(
             scheme,
             textTheme,
-            'Native output',
+            'Max-detail output',
             '${_state.outputW} × ${_state.outputH} px',
           ),
           const SizedBox(height: 6),
@@ -511,13 +511,13 @@ class _EditorScreenState extends State<EditorScreen> {
           if (!_state.canExport) ...[
             const SizedBox(height: 10),
             Text(
-              'This view cannot be exported at native resolution. Adjust the framing.',
+              'This view has no export plan. Adjust the framing.',
               style: textTheme.bodySmall?.copyWith(color: scheme.error),
             ),
           ],
           const SizedBox(height: 14),
           Text(
-            'Export is a flat sRGB JPEG with the native-par pixel size. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.',
+            'Export is a flat sRGB JPEG sized from center source density (max detail); the frame corners may be upsampled. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.',
             style: textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
               height: 1.35,
@@ -976,7 +976,7 @@ class _EditorScreenState extends State<EditorScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Export uses the same orientation, focal length and aspect ratio as the preview, sampled at native resolution.',
+                      'Export uses the same orientation, focal length and aspect ratio as the preview, sampled from center source density (max detail). Corners may be upsampled relative to the source.',
                       style: textTheme.bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant,
                         height: 1.35,
@@ -1078,7 +1078,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           ],
                           const SizedBox(height: 8),
                           Text(
-                            'Approximate working data only; excludes the compressed source, JPEG encoder buffers and UI. Output is streamed, so its raw size is a volume estimate, not a retained buffer. Sources and outputs above 100 MP are refused by a fixed sanity limit, not a device-memory check. If a scratch file cannot be created, export falls back to holding the source in RAM.',
+                            'Approximate working data only; excludes the compressed source, JPEG encoder buffers and UI. Output is streamed, so its raw size is a volume estimate, not a retained buffer. Sources and outputs above 100 MP are refused by a fixed sanity limit, not a device-memory check. Output size uses center source density (max detail), so corners may be upsampled relative to the source. If a scratch file cannot be created, export falls back to holding the source in RAM.',
                             style: textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
                               height: 1.35,

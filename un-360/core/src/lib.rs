@@ -1,7 +1,7 @@
 //! Headless core for Un-360.
 //!
-//! The core owns GPano validation, rectilinear geometry, coverage, native
-//! output planning, and (in later modules) decoding and EWA export. It has
+//! The core owns GPano validation, rectilinear geometry, coverage, output
+//! planning, and (in later modules) decoding and EWA export. It has
 //! no UI dependencies and can be compiled for Android arm64.
 
 pub mod gpano;

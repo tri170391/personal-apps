@@ -467,8 +467,10 @@ impl PanoGeometry {
     }
 
     /// Highest integer output resolution (on the selected aspect ratio's
-    /// integer grid) whose maximum angular sampling density does not exceed
-    /// the source's native density. The native density is derived from the
+    /// integer grid) whose center angular sampling density matches the
+    /// source's native density. This is max-detail planning: off-axis
+    /// sampling density rises with radius, so the corners may be upsampled
+    /// relative to the source. The native density is derived from the
     /// full-sphere width, not from the cropped source width.
     pub fn plan_output(&self, view: &View) -> Option<OutputPlan> {
         if !view.fov_is_valid() {
@@ -476,9 +478,7 @@ impl PanoGeometry {
         }
         let source_density = self.full_w / (2.0 * PI);
         let tangent_h = (view.hfov_rad / 2.0).tan();
-        let tangent_diagonal = tangent_h.hypot(tangent_h / view.aspect.ratio());
-        let cos_squared_corner = 1.0 / (1.0 + tangent_diagonal * tangent_diagonal);
-        let width_real = 2.0 * source_density * cos_squared_corner * tangent_h;
+        let width_real = 2.0 * source_density * tangent_h;
         if !width_real.is_finite() || width_real < 1.0 {
             return None;
         }
@@ -492,9 +492,7 @@ impl PanoGeometry {
             let height = (width / numerator) * denominator;
             if width > 0 && height > 0 && width <= u64::from(u32::MAX) {
                 let focal = width as f64 / (2.0 * tangent_h);
-                let radius = 0.5 * (width as f64).hypot(height as f64);
-                let density = focal + radius * radius / focal;
-                if density <= source_density * (1.0 + 1e-9) {
+                if focal <= source_density * (1.0 + 1e-9) {
                     return Some(OutputPlan {
                         width: width as u32,
                         height: height as u32,
@@ -656,17 +654,29 @@ mod tests {
     }
 
     #[test]
-    fn output_plan_uses_the_highest_native_size_on_the_aspect_grid() {
+    fn output_plan_uses_center_source_density_and_upsamples_corners() {
         let geometry = full_geometry();
         let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
         let plan = geometry.plan_output(&view).expect("native plan");
-        assert_eq!(plan.width, 1088);
-        assert_eq!(plan.height, 612);
+        assert_eq!(plan.width, 2544);
+        assert_eq!(plan.height, 1431);
         assert_eq!(plan.height, plan.width / 16 * 9);
         let source_density = geometry.full_w / (2.0 * PI);
+        assert!(plan.focal_px <= source_density * (1.0 + 1e-9));
         let radius = 0.5 * (plan.width as f64).hypot(plan.height as f64);
-        let density = plan.focal_px + radius * radius / plan.focal_px;
-        assert!(density <= source_density * (1.0 + 1e-9));
+        let corner_density = plan.focal_px + radius * radius / plan.focal_px;
+        assert!(corner_density > source_density);
+    }
+
+    #[test]
+    fn fifty_megapixel_field_plan_uses_center_density() {
+        let geometry = geometry(10000.0, 5000.0, 10000.0, 5000.0, 0.0, 0.0, Pose::default());
+        let view = View::from_euler(0.0, 0.0, 0.0, 60.0_f64.to_radians(), Aspect::R16x9);
+        let plan = geometry.plan_output(&view).expect("max-detail plan");
+        assert_eq!(plan.width, 1824);
+        assert_eq!(plan.height, 1026);
+        let source_density = geometry.full_w / (2.0 * PI);
+        assert!(plan.focal_px <= source_density * (1.0 + 1e-9));
     }
 
     #[test]
@@ -685,7 +695,7 @@ mod tests {
     }
 
     #[test]
-    fn maximum_hfov_stops_where_the_output_plan_stops() {
+    fn maximum_hfov_reaches_the_hard_guard_with_center_native_plans() {
         let geometry = full_geometry();
         let initial = hfov_from_35mm_equiv(24.0, Aspect::R16x9).unwrap();
         let hard_max = 179.99_f64.to_radians();
@@ -694,16 +704,9 @@ mod tests {
             .is_some());
         assert!(geometry
             .plan_output(&View::from_euler(0.0, 0.0, 0.0, hard_max, Aspect::R16x9))
-            .is_none());
-        let maximum = geometry.max_output_hfov(Aspect::R16x9, initial, hard_max);
-        assert!(maximum > initial);
-        assert!(maximum < hard_max);
-        assert!(geometry
-            .plan_output(&View::from_euler(0.0, 0.0, 0.0, maximum, Aspect::R16x9))
             .is_some());
-        assert!(geometry
-            .plan_output(&View::from_euler(0.0, 0.0, 0.0, maximum + 1e-5, Aspect::R16x9))
-            .is_none());
+        let maximum = geometry.max_output_hfov(Aspect::R16x9, initial, hard_max);
+        assert_eq!(maximum, hard_max);
     }
 
     #[test]

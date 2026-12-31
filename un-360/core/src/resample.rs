@@ -20,7 +20,7 @@ pub const EWA_LANCZOS_SHARP_SUPPORT: f64 = JINC_THIRD_ZERO * EWA_LANCZOS_SHARP_B
 
 #[derive(Debug, Error, PartialEq)]
 pub enum ResampleError {
-    #[error("the view has no valid native output plan")]
+    #[error("the view has no valid output plan")]
     NoOutputPlan,
     #[error("render cancelled")]
     Cancelled,
@@ -138,7 +138,7 @@ pub fn ewa_lanczos_sharp_weight(radius: f64) -> f64 {
     jinc(x) * jinc(x * (JINC_FIRST_ZERO / JINC_THIRD_ZERO))
 }
 
-/// Render the view at its highest native-par output size using EWA.
+/// Render the view at its center-native (max-detail) output size using EWA.
 ///
 /// Taps outside the source crop are excluded and the remaining weights are
 /// renormalised. The current implementation reads a full linear source in

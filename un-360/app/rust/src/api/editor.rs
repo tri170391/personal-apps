@@ -125,7 +125,8 @@ fn view_is_exportable(geometry: &PanoGeometry, view: &View) -> bool {
 }
 
 /// The fixed top end is only a safety guard just below 180 degrees. The actual
-/// upper limit comes from the output plan.
+/// upper limit comes from the max-detail output plan. Plans may exceed the
+/// 100 MP export sanity limit; exports above it are still refused before decode.
 fn max_exportable_hfov(geometry: &PanoGeometry, initial: &View) -> f64 {
     geometry.max_output_hfov(
         initial.aspect,
@@ -146,7 +147,7 @@ fn initial_fitted_view(geometry: &PanoGeometry, aspect: Aspect) -> Result<View, 
     let (min_hfov, _) = hfov_limits_rad();
     let narrow = with_hfov(&candidate, min_hfov);
     if !geometry.is_fully_covered(&narrow) {
-        return Err("no native-resolution view fits inside the available panorama coverage".into());
+        return Err("no max-detail view fits inside the available panorama coverage".into());
     }
     let mut low = min_hfov;
     let mut high = default_hfov;
@@ -161,7 +162,7 @@ fn initial_fitted_view(geometry: &PanoGeometry, aspect: Aspect) -> Result<View, 
     }
     let fitted = with_hfov(&candidate, low);
     if geometry.plan_output(&fitted).is_none() {
-        return Err("no native-resolution export fits inside the available panorama coverage".into());
+        return Err("no max-detail export fits inside the available panorama coverage".into());
     }
     Ok(fitted)
 }
@@ -636,7 +637,7 @@ pub fn editor_export_start(session_id: u32, output_path: String) -> ExportStartR
     let Some(plan) = geometry.plan_output(&view) else {
         return ExportStartResult {
             job_id: None,
-            error: Some("the current view has no native-resolution export".into()),
+            error: Some("the current view has no max-detail export".into()),
         };
     };
     let suggested_name = suggested_output_name(&source_path);
