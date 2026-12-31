@@ -158,9 +158,10 @@ fn create_temp_rgb_file(scratch_dir: &Path) -> Result<TempRgbFile, String> {
     Err("cannot create a unique source scratch file".into())
 }
 
-/// Decode an Orientation-1 JPEG row-band by row-band into a scratch RGB8
-/// file. Other orientations keep the full-image fallback for now.
-fn decode_upright_jpeg_to_temp_file(
+/// Decode a JPEG row-band by row-band into an RGB8 scratch file in the
+/// source's stored orientation. The linear tile cache applies EXIF
+/// orientation while reading regions, so all orientations can stream.
+fn decode_jpeg_to_temp_file(
     bytes: &[u8],
     scratch_dir: &Path,
 ) -> Result<(TempRgbFile, u32, u32), String> {
@@ -231,6 +232,34 @@ fn apply_orientation(mut image: DecodedImage, orientation: u16) -> Result<Decode
     image.height = out_height as u32;
     image.rgb = oriented;
     Ok(image)
+}
+
+fn upright_image_size(storage_width: usize, storage_height: usize, orientation: u16) -> (usize, usize) {
+    if (5..=8).contains(&orientation) {
+        (storage_height, storage_width)
+    } else {
+        (storage_width, storage_height)
+    }
+}
+
+fn upright_to_storage_pixel(
+    orientation: u16,
+    upright_width: usize,
+    upright_height: usize,
+    x: usize,
+    y: usize,
+) -> (usize, usize) {
+    match orientation {
+        1 => (x, y),
+        2 => (upright_width - 1 - x, y),
+        3 => (upright_width - 1 - x, upright_height - 1 - y),
+        4 => (x, upright_height - 1 - y),
+        5 => (y, x),
+        6 => (y, upright_width - 1 - x),
+        7 => (upright_height - 1 - y, upright_width - 1 - x),
+        8 => (upright_height - 1 - y, x),
+        _ => (x, y),
+    }
 }
 
 impl DecodedImage {
@@ -361,6 +390,9 @@ struct LinearTileCache {
     source: RgbSource,
     width: usize,
     height: usize,
+    storage_width: usize,
+    storage_height: usize,
+    storage_orientation: u16,
     converter: LinearConverter,
     tiles: Vec<Option<LinearTile>>,
     tiles_x: usize,
@@ -379,22 +411,39 @@ impl LinearTileCache {
         if image.rgb.len() != width * height * 3 {
             return Err(ImageError::UnsupportedPixelFormat);
         }
-        Self::from_source(RgbSource::Memory(image.rgb), width, height, icc)
+        Self::from_source(RgbSource::Memory(image.rgb), width, height, width, height, 1, icc)
     }
 
     fn from_file(
         file: TempRgbFile,
-        width: usize,
-        height: usize,
+        storage_width: usize,
+        storage_height: usize,
+        orientation: u16,
         icc: Option<&[u8]>,
     ) -> Result<Self, ImageError> {
-        Self::from_source(RgbSource::File(file), width, height, icc)
+        let orientation = if orientation == 0 { 1 } else { orientation };
+        if !(1..=8).contains(&orientation) {
+            return Err(ImageError::UnsupportedOrientation(orientation));
+        }
+        let (width, height) = upright_image_size(storage_width, storage_height, orientation);
+        Self::from_source(
+            RgbSource::File(file),
+            width,
+            height,
+            storage_width,
+            storage_height,
+            orientation,
+            icc,
+        )
     }
 
     fn from_source(
         source: RgbSource,
         width: usize,
         height: usize,
+        storage_width: usize,
+        storage_height: usize,
+        storage_orientation: u16,
         icc: Option<&[u8]>,
     ) -> Result<Self, ImageError> {
         let converter = LinearConverter::new(icc)?;
@@ -447,6 +496,9 @@ impl LinearTileCache {
             source,
             width,
             height,
+            storage_width,
+            storage_height,
+            storage_orientation,
             converter,
             tiles: (0..tiles_x * tiles_y).map(|_| None).collect(),
             tiles_x,
@@ -459,7 +511,7 @@ impl LinearTileCache {
         })
     }
 
-    fn read_region_rgb(
+    fn read_storage_region_rgb(
         &mut self,
         x0: usize,
         y0: usize,
@@ -470,7 +522,7 @@ impl LinearTileCache {
             RgbSource::Memory(rgb) => {
                 let mut tile = Vec::with_capacity(width * height * 3);
                 for y in y0..y0 + height {
-                    let start = (y * self.width + x0) * 3;
+                    let start = (y * self.storage_width + x0) * 3;
                     tile.extend_from_slice(&rgb[start..start + width * 3]);
                 }
                 Ok(tile)
@@ -478,7 +530,7 @@ impl LinearTileCache {
             RgbSource::File(temp) => {
                 let mut tile = vec![0u8; width * height * 3];
                 for row in 0..height {
-                    let offset = ((y0 + row) * self.width + x0) * 3;
+                    let offset = ((y0 + row) * self.storage_width + x0) * 3;
                     temp.file
                         .seek(SeekFrom::Start(offset as u64))
                         .map_err(|error| error.to_string())?;
@@ -490,6 +542,61 @@ impl LinearTileCache {
                 Ok(tile)
             }
         }
+    }
+
+    fn read_region_rgb(
+        &mut self,
+        x0: usize,
+        y0: usize,
+        width: usize,
+        height: usize,
+    ) -> Result<Vec<u8>, String> {
+        if self.storage_orientation == 1 {
+            return self.read_storage_region_rgb(x0, y0, width, height);
+        }
+        let corners = [
+            (x0, y0),
+            (x0 + width - 1, y0),
+            (x0, y0 + height - 1),
+            (x0 + width - 1, y0 + height - 1),
+        ];
+        let mut min_x = usize::MAX;
+        let mut min_y = usize::MAX;
+        let mut max_x = 0usize;
+        let mut max_y = 0usize;
+        for (x, y) in corners {
+            let (storage_x, storage_y) = upright_to_storage_pixel(
+                self.storage_orientation,
+                self.width,
+                self.height,
+                x,
+                y,
+            );
+            min_x = min_x.min(storage_x);
+            min_y = min_y.min(storage_y);
+            max_x = max_x.max(storage_x);
+            max_y = max_y.max(storage_y);
+        }
+        let storage_width = max_x - min_x + 1;
+        let storage_height = max_y - min_y + 1;
+        let storage =
+            self.read_storage_region_rgb(min_x, min_y, storage_width, storage_height)?;
+        let mut upright = Vec::with_capacity(width * height * 3);
+        for y in y0..y0 + height {
+            for x in x0..x0 + width {
+                let (storage_x, storage_y) = upright_to_storage_pixel(
+                    self.storage_orientation,
+                    self.width,
+                    self.height,
+                    x,
+                    y,
+                );
+                let index =
+                    ((storage_y - min_y) * storage_width + (storage_x - min_x)) * 3;
+                upright.extend_from_slice(&storage[index..index + 3]);
+            }
+        }
+        Ok(upright)
     }
 
     fn load_tile(&mut self, tile_x: usize, tile_y: usize) -> Result<LinearTile, String> {
@@ -854,10 +961,12 @@ fn render_jpeg_pixels_with_progress_context(
     validate_output_dimensions(plan.width, plan.height)?;
     let icc = probe_jpeg(source_jpeg)?.icc_profile;
     let orientation = geometry.exif_orientation;
+    let normalized_orientation = if orientation == 0 { 1 } else { orientation };
+    let can_stream = (1..=8).contains(&normalized_orientation);
     let mut temp_source: Option<(TempRgbFile, u32, u32)> = None;
-    if (orientation == 0 || orientation == 1) {
+    if can_stream {
         if let Some(directory) = scratch_dir {
-            match decode_upright_jpeg_to_temp_file(source_jpeg, directory) {
+            match decode_jpeg_to_temp_file(source_jpeg, directory) {
                 Ok((temp, width, height)) => temp_source = Some((temp, width, height)),
                 Err(_) if cancelled() => return Err(ImageError::Cancelled),
                 Err(_) => {
@@ -867,8 +976,15 @@ fn render_jpeg_pixels_with_progress_context(
             }
         }
     }
-    let (width, height, decoded_source) = if let Some((_, width, height)) = temp_source.as_ref() {
-        (*width, *height, None)
+    let (width, height, decoded_source) = if let Some((_, storage_width, storage_height)) =
+        temp_source.as_ref()
+    {
+        let (upright_width, upright_height) = upright_image_size(
+            *storage_width as usize,
+            *storage_height as usize,
+            normalized_orientation,
+        );
+        (upright_width as u32, upright_height as u32, None)
     } else {
         let decoded = decode_upright_jpeg(source_jpeg, orientation)?;
         (decoded.width, decoded.height, Some(decoded))
@@ -886,9 +1002,13 @@ fn render_jpeg_pixels_with_progress_context(
     }
     progress(0.15);
     let mut source = match (temp_source, decoded_source) {
-        (Some((temp, width, height)), _) => {
-            LinearTileCache::from_file(temp, width as usize, height as usize, icc.as_deref())?
-        }
+        (Some((temp, storage_width, storage_height)), _) => LinearTileCache::from_file(
+            temp,
+            storage_width as usize,
+            storage_height as usize,
+            normalized_orientation,
+            icc.as_deref(),
+        )?,
         (None, Some(decoded)) => LinearTileCache::new(decoded, icc.as_deref())?,
         (None, None) => unreachable!(),
     };
@@ -979,8 +1099,9 @@ pub fn export_jpeg_with_progress(
 }
 
 /// Export with an optional scratch directory for a streamed RGB8 source
-/// cache. When `scratch_dir` is `None` (or the source needs an orientation
-/// transform other than 1), the established in-memory decode path is used.
+/// cache. Scratch files are decoded in stored orientation for all EXIF
+/// orientations; the tile cache applies the orientation while reading.
+/// Scratch-file failures fall back to the established in-memory decode.
 pub fn export_jpeg_with_progress_scratch(
     geometry: &PanoGeometry,
     view: &View,
@@ -1524,13 +1645,66 @@ mod tests {
         let jpeg = encode_jpeg_v1(&source).unwrap();
         let expected = decode_upright_jpeg(&jpeg, 1).unwrap();
         let directory = scratch_test_dir("stream");
-        let (temp, width, height) = decode_upright_jpeg_to_temp_file(&jpeg, &directory).unwrap();
+        let (temp, width, height) = decode_jpeg_to_temp_file(&jpeg, &directory).unwrap();
         assert_eq!((width, height), (expected.width, expected.height));
         assert_eq!(std::fs::read(&temp.path).unwrap(), expected.rgb);
         let path = temp.path.clone();
         drop(temp);
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn scratch_cache_matches_upright_decode_for_every_orientation() {
+        use crate::resample::LinearSource as _;
+
+        let width = 520usize;
+        let height = 300usize;
+        let mut source = LinearImage::new(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                source.pixels[y * width + x] = [
+                    x as f32 / width as f32,
+                    y as f32 / height as f32,
+                    ((x * 7 + y * 11) % 256) as f32 / 255.0,
+                ];
+            }
+        }
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        for orientation in 1..=8 {
+            let expected = decode_upright_jpeg(&jpeg, orientation).unwrap();
+            let expected_linear = expected.to_linear_srgb();
+            let directory = scratch_test_dir(&format!("orientation-{orientation}"));
+            let (temp, storage_width, storage_height) =
+                decode_jpeg_to_temp_file(&jpeg, &directory).unwrap();
+            let mut cache = LinearTileCache::from_file(
+                temp,
+                storage_width as usize,
+                storage_height as usize,
+                orientation,
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                (cache.width, cache.height),
+                (expected.width as usize, expected.height as usize),
+                "orientation {orientation} produced the wrong cache dimensions"
+            );
+            for y in 0..cache.height {
+                for x in 0..cache.width {
+                    let actual = cache.sample(x, y).unwrap();
+                    let wanted = expected_linear.pixels[y * cache.width + x];
+                    for channel in 0..3 {
+                        assert!(
+                            (actual[channel] - wanted[channel]).abs() < 1e-5,
+                            "orientation {orientation} mismatch at ({x}, {y}) channel {channel}: {actual:?} vs {wanted:?}"
+                        );
+                    }
+                }
+            }
+            drop(cache);
+            let _ = std::fs::remove_dir_all(&directory);
+        }
     }
 
     #[test]

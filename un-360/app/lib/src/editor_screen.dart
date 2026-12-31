@@ -935,14 +935,11 @@ class _EditorScreenState extends State<EditorScreen> {
         final outputPixels = _state.outputW * _state.outputH;
         final sourceBytes = sourcePixels * 3;
         final outputBytes = outputPixels * 3;
-        final streamingSource = widget.summary.exifOrientation <= 1;
         const maxTileCacheBytes = (64 + 32) * 1024 * 1024;
         const maxBandBytes = 16 * 1024 * 1024;
         const maxPixels = 100000000;
         const nearLimitPixels = 80000000;
-        final workingBytes = maxTileCacheBytes +
-            maxBandBytes +
-            (streamingSource ? 0 : sourceBytes);
+        final workingBytes = maxTileCacheBytes + maxBandBytes;
         final sourceOver = sourcePixels > maxPixels;
         final outputOver = outputPixels > maxPixels;
         final nearLimit = !sourceOver &&
@@ -1053,9 +1050,7 @@ class _EditorScreenState extends State<EditorScreen> {
                             scheme,
                             textTheme,
                             'Source scratch',
-                            streamingSource
-                                ? 'up to ~${_formatMegabytes(sourceBytes)} on disk'
-                                : 'not used; source held in RAM',
+                            'up to ~${_formatMegabytes(sourceBytes)} on disk',
                           ),
                           if (resourceWarning != null) ...[
                             const SizedBox(height: 8),
