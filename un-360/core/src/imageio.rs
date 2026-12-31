@@ -2428,10 +2428,25 @@ mod tests {
         };
         let geometry = geometry_for(width as u32, height as u32);
         let view = View::from_euler(0.0, 0.0, 0.0, 150.0_f64.to_radians(), Aspect::R16x9);
-        let expected = render_ewa_with_source_progress(
+        let plan = crate::view::OutputPlan {
+            width: 64,
+            height: 36,
+            focal_px: 64.0 / (2.0 * (150.0_f64.to_radians() / 2.0).tan()),
+            hfov_rad: 150.0_f64.to_radians(),
+            vfov_rad: view.vertical_fov_rad(),
+            aspect: Aspect::R16x9,
+        };
+        let mut expected = LinearImage::new(plan.width as usize, plan.height as usize);
+        let expected_width = plan.width as usize;
+        render_ewa_rows_with_source_progress(
             &geometry,
             &view,
+            &plan,
             &mut reference,
+            &mut |output_y, row| {
+                let start = output_y * expected_width;
+                expected.pixels[start..start + expected_width].copy_from_slice(row);
+            },
             &mut |_| {},
             &|| false,
         )
@@ -2441,10 +2456,16 @@ mod tests {
             "the selected view did not exceed the prefilter threshold"
         );
 
-        let actual = render_ewa_with_source_progress(
+        let mut actual = LinearImage::new(plan.width as usize, plan.height as usize);
+        render_ewa_rows_with_source_progress(
             &geometry,
             &view,
+            &plan,
             &mut cache,
+            &mut |output_y, row| {
+                let start = output_y * expected_width;
+                actual.pixels[start..start + expected_width].copy_from_slice(row);
+            },
             &mut |_| {},
             &|| false,
         )
