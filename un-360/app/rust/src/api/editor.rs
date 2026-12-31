@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use un360_core::{
-    export_jpeg, focal_35mm_equiv_from_hfov, hfov_from_35mm_equiv, Aspect, PanoGeometry, SourcePoint,
-    View,
+    export_jpeg_with_progress, focal_35mm_equiv_from_hfov, hfov_from_35mm_equiv, Aspect,
+    PanoGeometry, SourcePoint, View,
 };
 
 const DEFAULT_FOCAL_35MM: f64 = 24.0;
@@ -666,20 +666,55 @@ pub fn editor_export_start(session_id: u32, output_path: String) -> ExportStartR
         };
 
         let result = (|| -> Result<(u32, bool), String> {
-            update("Reading source", 0.05);
+            update("Reading source", 0.02);
             let bytes = std::fs::read(&source_path).map_err(|error| {
                 format!("cannot read source: {error}")
             })?;
             if cancel.load(Ordering::Relaxed) {
                 return Ok((0, true));
             }
-            update("Rendering and encoding", 0.15);
-            let encoded = export_jpeg(&geometry, &view, &bytes)
-                .map_err(|error| error.to_string())?;
+            update("Starting render", 0.05);
+            let mut progress = |fraction: f32| {
+                let fraction = fraction.clamp(0.0, 1.0) as f64;
+                let overall = 0.05 + fraction * 0.90;
+                if cancel.load(Ordering::Relaxed) {
+                    if let Ok(mut current) = job_state.lock() {
+                        current.progress = overall;
+                    }
+                    return;
+                }
+                let phase = if fraction < 0.15 {
+                    "Decoding"
+                } else if fraction < 0.25 {
+                    "Converting colour"
+                } else if fraction < 0.85 {
+                    "Rendering"
+                } else if fraction < 0.96 {
+                    "Encoding"
+                } else {
+                    "Finalising"
+                };
+                if let Ok(mut current) = job_state.lock() {
+                    current.progress = overall;
+                    current.phase = phase.to_string();
+                }
+            };
+            let rendered = export_jpeg_with_progress(
+                &geometry,
+                &view,
+                &bytes,
+                &mut progress,
+                &|| cancel.load(Ordering::Relaxed),
+            );
+            let encoded = match rendered {
+                Ok(encoded) => encoded,
+                Err(_) if cancel.load(Ordering::Relaxed) => return Ok((0, true)),
+                Err(error) => return Err(error.to_string()),
+            };
             if cancel.load(Ordering::Relaxed) {
                 return Ok((0, true));
             }
-            update("Writing file", 0.90);
+            update("Writing file", 0.97);
             let final_path = PathBuf::from(&output_path);
             if let Some(parent) = final_path.parent() {
                 std::fs::create_dir_all(parent)
@@ -809,4 +844,3 @@ pub fn editor_export_cleanup(job_id: u32) -> bool {
     }
     can_remove
 }
-

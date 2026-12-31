@@ -7,7 +7,7 @@ use crate::colour::{rgb8_to_linear_srgb, rgb8_to_srgb8, srgb_profile_icc, Colour
 use crate::gpano::PanoGeometry;
 use crate::jpeg::{probe_jpeg, JpegError};
 use crate::metadata::{rewrite_jpeg_metadata, MetadataError};
-use crate::resample::{render_ewa, ResampleError};
+use crate::resample::{render_ewa_with_progress, ResampleError};
 use crate::view::View;
 use crate::LinearImage;
 
@@ -32,6 +32,8 @@ pub enum ImageError {
     DimensionTooLarge,
     #[error("preview maximum edge must be greater than zero")]
     InvalidPreviewMaxEdge,
+    #[error("export cancelled")]
+    Cancelled,
     #[error(transparent)]
     Resample(#[from] ResampleError),
     #[error(transparent)]
@@ -222,6 +224,23 @@ pub fn render_jpeg_pixels(
     view: &View,
     source_jpeg: &[u8],
 ) -> Result<Vec<u8>, ImageError> {
+    render_jpeg_pixels_with_progress(geometry, view, source_jpeg, &mut |_| {}, &|| false)
+}
+
+/// Pixel pipeline with progress (`0..=1`) and cooperative cancellation.
+/// Decode and colour conversion are checked between phases; EWA render
+/// checks cancellation before every output row.
+pub fn render_jpeg_pixels_with_progress(
+    geometry: &PanoGeometry,
+    view: &View,
+    source_jpeg: &[u8],
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, ImageError> {
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(0.0);
     let icc = probe_jpeg(source_jpeg)?.icc_profile;
     let decoded = decode_upright_jpeg(source_jpeg, geometry.exif_orientation)?;
     if decoded.width != geometry.source_w || decoded.height != geometry.source_h {
@@ -232,9 +251,36 @@ pub fn render_jpeg_pixels(
             expected_h: geometry.source_h,
         });
     }
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(0.15);
     let linear = decoded.to_linear_srgb_managed(icc.as_deref())?;
-    let output = render_ewa(geometry, view, &linear)?;
-    encode_jpeg_v1(&output)
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(0.25);
+    let output = render_ewa_with_progress(
+        geometry,
+        view,
+        &linear,
+        &mut |fraction| progress(0.25 + fraction * 0.60),
+        cancelled,
+    )
+    .map_err(|error| match error {
+        ResampleError::Cancelled => ImageError::Cancelled,
+        other => ImageError::Resample(other),
+    })?;
+    progress(0.85);
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    let encoded = encode_jpeg_v1(&output)?;
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(0.95);
+    Ok(encoded)
 }
 
 /// Full export: colour-managed full-resolution render, sRGB JPEG encode,
@@ -244,8 +290,35 @@ pub fn export_jpeg(
     view: &View,
     source_jpeg: &[u8],
 ) -> Result<Vec<u8>, ImageError> {
-    let encoded = render_jpeg_pixels(geometry, view, source_jpeg)?;
-    Ok(rewrite_jpeg_metadata(source_jpeg, &encoded)?)
+    export_jpeg_with_progress(geometry, view, source_jpeg, &mut |_| {}, &|| false)
+}
+
+/// Full export with progress (`0..=1`) and cooperative cancellation. The
+/// pixel pipeline maps to `0..=0.95`; metadata rewrite completes the scale.
+pub fn export_jpeg_with_progress(
+    geometry: &PanoGeometry,
+    view: &View,
+    source_jpeg: &[u8],
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, ImageError> {
+    let encoded = render_jpeg_pixels_with_progress(
+        geometry,
+        view,
+        source_jpeg,
+        &mut |fraction| progress(fraction * 0.95),
+        cancelled,
+    )?;
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(0.96);
+    let rewritten = rewrite_jpeg_metadata(source_jpeg, &encoded)?;
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(1.0);
+    Ok(rewritten)
 }
 
 /// Downscaled, upright sRGB preview in RGBA8 form for the GPU preview path.
@@ -335,6 +408,7 @@ pub fn decode_preview_rgba(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use crate::gpano::{PanoGeometry, Pose, ValidationState};
     use crate::view::Aspect;
 
@@ -437,5 +511,55 @@ mod tests {
         let jpeg = encode_jpeg_v1(&source).unwrap();
         let preview = decode_preview_rgba(&jpeg, 1, 4096).unwrap();
         assert_eq!((preview.width, preview.height), (64, 32));
+    }
+
+    #[test]
+    fn cancellation_stops_before_decode() {
+        let geometry = geometry_for(320, 160);
+        let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+        let source = LinearImage::constant(320, 160, [0.2, 0.5, 0.8]);
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let mut calls = 0;
+        let mut progress = |_| {
+            calls += 1;
+        };
+        let error = render_jpeg_pixels_with_progress(
+            &geometry,
+            &view,
+            &jpeg,
+            &mut progress,
+            &|| true,
+        )
+        .expect_err("render should be cancelled");
+        assert!(matches!(error, ImageError::Cancelled));
+        assert_eq!(calls, 0);
+    }
+
+    #[test]
+    fn render_progress_can_cancel_mid_render() {
+        let geometry = geometry_for(320, 160);
+        let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+        let source = LinearImage::constant(320, 160, [0.2, 0.5, 0.8]);
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let stop = AtomicBool::new(false);
+        let mut calls = 0;
+        let mut progress = |fraction: f32| {
+            calls += 1;
+            if fraction > 0.4 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        };
+        let cancel = || stop.load(Ordering::Relaxed);
+        let error = render_jpeg_pixels_with_progress(
+            &geometry,
+            &view,
+            &jpeg,
+            &mut progress,
+            &cancel,
+        )
+        .expect_err("mid-render cancellation should stop the export");
+        assert!(matches!(error, ImageError::Cancelled));
+        assert!(calls > 3);
+        assert!(stop.load(Ordering::Relaxed));
     }
 }

@@ -22,6 +22,8 @@ pub const EWA_LANCZOS_SHARP_SUPPORT: f64 = JINC_THIRD_ZERO * EWA_LANCZOS_SHARP_B
 pub enum ResampleError {
     #[error("the view has no valid native output plan")]
     NoOutputPlan,
+    #[error("render cancelled")]
+    Cancelled,
     #[error("source dimensions do not match the GPano crop")]
     SourceSizeMismatch,
     #[error("invalid source coordinate mapping: {0}")]
@@ -88,6 +90,22 @@ pub fn render_ewa(
     view: &View,
     source: &LinearImage,
 ) -> Result<LinearImage, ResampleError> {
+    render_ewa_with_progress(geometry, view, source, &mut |_| {}, &|| false)
+}
+
+/// EWA render with per-row progress in `0..=1` and cooperative cancellation.
+/// Progress callbacks run on the caller's thread; cancellation is checked
+/// before each output row and before the final result is returned.
+pub fn render_ewa_with_progress(
+    geometry: &PanoGeometry,
+    view: &View,
+    source: &LinearImage,
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<LinearImage, ResampleError> {
+    if cancelled() {
+        return Err(ResampleError::Cancelled);
+    }
     let plan = geometry.plan_output(view).ok_or(ResampleError::NoOutputPlan)?;
     let expected_width = geometry.crop_w.round() as usize;
     let expected_height = geometry.crop_h.round() as usize;
@@ -100,6 +118,9 @@ pub fn render_ewa(
     let support = EWA_LANCZOS_SHARP_SUPPORT;
 
     for output_y in 0..plan.height {
+        if cancelled() {
+            return Err(ResampleError::Cancelled);
+        }
         let y = plan.height as f64 / 2.0 - (output_y as f64 + 0.5);
         for output_x in 0..plan.width {
             let x = (output_x as f64 + 0.5) - plan.width as f64 / 2.0;
@@ -166,8 +187,12 @@ pub fn render_ewa(
                 ];
             }
         }
+        progress((output_y + 1) as f32 / plan.height as f32);
     }
 
+    if cancelled() {
+        return Err(ResampleError::Cancelled);
+    }
     Ok(output)
 }
 

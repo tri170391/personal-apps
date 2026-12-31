@@ -92,15 +92,8 @@ class _ExportProgressDialogState extends State<_ExportProgressDialog> {
 
   double? _progressValue(ExportStatus? status) {
     if (status == null) return null;
-    switch (status.phase) {
-      case 'Preparing':
-      case 'Reading source':
-      case 'Rendering and encoding':
-      case 'Cancelling':
-        return null;
-      default:
-        return status.progress.clamp(0.0, 1.0).toDouble();
-    }
+    if (status.phase == 'Preparing') return null;
+    return status.progress.clamp(0.0, 1.0).toDouble();
   }
 
   @override
@@ -119,11 +112,24 @@ class _ExportProgressDialogState extends State<_ExportProgressDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                phase,
-                style: textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      phase,
+                      style: textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (status != null)
+                    Text(
+                      '${(status.progress.clamp(0.0, 1.0) * 100).round()}%',
+                      style: textTheme.labelMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 14),
               LinearProgressIndicator(value: _progressValue(status)),
@@ -137,7 +143,7 @@ class _ExportProgressDialogState extends State<_ExportProgressDialog> {
                 ),
               const SizedBox(height: 8),
               Text(
-                'Full-resolution rendering, colour conversion and metadata rewriting run in the background. Cancelling stops the job before it is saved; a render already in progress may finish first.',
+                'Full-resolution rendering, colour conversion and metadata rewriting run in the background. Cancelling stops the export before the file is written; the current decode or encode phase may finish first.',
                 style: textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                   height: 1.35,

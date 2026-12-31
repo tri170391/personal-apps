@@ -18,11 +18,12 @@ pub use colour::{
 };
 pub use jpeg::{probe_jpeg, JpegError, JpegProbe};
 pub use imageio::{
-    decode_preview_rgba, decode_upright_jpeg, encode_jpeg_v1, export_jpeg, render_jpeg_pixels,
-    DecodedImage, ImageError, PreviewImage,
+    decode_preview_rgba, decode_upright_jpeg, encode_jpeg_v1, export_jpeg,
+    export_jpeg_with_progress, render_jpeg_pixels, render_jpeg_pixels_with_progress, DecodedImage,
+    ImageError, PreviewImage,
 };
 pub use resample::{
-    ewa_lanczos_sharp_weight, jinc, render_ewa, EWA_LANCZOS_SHARP_BLUR,
+    ewa_lanczos_sharp_weight, jinc, render_ewa, render_ewa_with_progress, EWA_LANCZOS_SHARP_BLUR,
     EWA_LANCZOS_SHARP_SUPPORT, JINC_FIRST_ZERO, JINC_THIRD_ZERO, LinearImage,
     ResampleError,
 };
