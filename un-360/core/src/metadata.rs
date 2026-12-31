@@ -154,7 +154,7 @@ fn document_uses_gpano_namespace(xml: &str) -> Result<bool, MetadataError> {
         if !node.is_element() {
             continue;
         }
-        if node.namespace() == Some(GPANO_NAMESPACE) {
+        if node.tag_name().namespace() == Some(GPANO_NAMESPACE) {
             return Ok(true);
         }
         if node.namespaces().any(|namespace| namespace.uri() == GPANO_NAMESPACE) {
@@ -184,9 +184,9 @@ pub fn strip_gpano_from_xmp(xml: &str) -> Result<String, MetadataError> {
         }
         let parent_is_gpano = node
             .parent()
-            .map(|parent| parent.is_element() && parent.namespace() == Some(GPANO_NAMESPACE))
+            .map(|parent| parent.is_element() && parent.tag_name().namespace() == Some(GPANO_NAMESPACE))
             .unwrap_or(false);
-        if node.namespace() == Some(GPANO_NAMESPACE) {
+        if node.tag_name().namespace() == Some(GPANO_NAMESPACE) {
             if !parent_is_gpano {
                 ranges.push(node.range());
             }
