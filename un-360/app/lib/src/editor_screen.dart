@@ -14,6 +14,7 @@ import 'preview_surface.dart';
 import 'rust/api/editor.dart';
 import 'rust/api/preview.dart';
 import 'rust/api/source.dart';
+import 'temp_cleanup.dart';
 
 
 class EditorScreen extends StatefulWidget {
@@ -849,7 +850,7 @@ class _EditorScreenState extends State<EditorScreen> {
     int? jobId;
     try {
       final directory = await getTemporaryDirectory();
-      await _sweepStaleTempFiles(directory);
+      await sweepUn360TempFiles(directory);
       tempPath =
           '${directory.path}${Platform.pathSeparator}un360-export-${DateTime.now().microsecondsSinceEpoch}.jpg';
       final started = editorExportStart(
@@ -1124,31 +1125,6 @@ class _EditorScreenState extends State<EditorScreen> {
     );
     if (shouldExport != true || !mounted) return;
     await _export();
-  }
-
-  Future<void> _sweepStaleTempFiles(Directory directory) async {
-    try {
-      await for (final entity in directory.list()) {
-        if (entity is! File) continue;
-        final name = entity.path.split(Platform.pathSeparator).last;
-        final isExport =
-            name.startsWith('un360-export-') && name.endsWith('.jpg');
-        final isPart =
-            name.startsWith('.un360-export-') && name.endsWith('.jpg.part');
-        final isSourceScratch =
-            name.startsWith('un360-source-') && name.endsWith('.rgb');
-        if (!isExport && !isPart && !isSourceScratch) continue;
-        // No share chooser is used and only one export can run, so every
-        // matching file is leftover from an earlier run or failed export.
-        try {
-          await entity.delete();
-        } catch (_) {
-          // Another cleanup or the OS may already have removed it.
-        }
-      }
-    } catch (_) {
-      // Temporary-directory cleanup is best effort.
-    }
   }
 
   Future<bool> _saveExport(String path, String fileName) async {
