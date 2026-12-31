@@ -125,25 +125,13 @@ fn view_is_exportable(geometry: &PanoGeometry, view: &View) -> bool {
 }
 
 /// The fixed top end is only a safety guard just below 180 degrees. The actual
-/// upper limit comes from the output plan, so wide views stop where the
-/// rectilinear output would stop being representable (and/or would be too
-/// small for the source geometry).
+/// upper limit comes from the output plan.
 fn max_exportable_hfov(geometry: &PanoGeometry, initial: &View) -> f64 {
-    let hard_max = MAX_HFOV_DEG.to_radians();
-    if geometry.plan_output(&with_hfov(initial, hard_max)).is_some() {
-        return hard_max;
-    }
-    let mut low = initial.hfov_rad.min(hard_max);
-    let mut high = hard_max;
-    for _ in 0..48 {
-        let middle = 0.5 * (low + high);
-        if geometry.plan_output(&with_hfov(initial, middle)).is_some() {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    low
+    geometry.max_output_hfov(
+        initial.aspect,
+        initial.hfov_rad,
+        MAX_HFOV_DEG.to_radians(),
+    )
 }
 
 /// Find the largest view no wider than the default that still fits the

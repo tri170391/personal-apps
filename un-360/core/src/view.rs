@@ -509,6 +509,33 @@ impl PanoGeometry {
         }
         None
     }
+
+    /// Largest horizontal FOV whose output plan still exists, using a known
+    /// valid initial field of view and a fixed guard below 180 degrees.
+    /// Orientation does not affect output planning, so a neutral orientation
+    /// is used for the probes. `initial_hfov_rad` must already plan.
+    pub fn max_output_hfov(
+        &self,
+        aspect: Aspect,
+        initial_hfov_rad: f64,
+        hard_max_rad: f64,
+    ) -> f64 {
+        let view = |hfov_rad| View::from_euler(0.0, 0.0, 0.0, hfov_rad, aspect);
+        if self.plan_output(&view(hard_max_rad)).is_some() {
+            return hard_max_rad;
+        }
+        let mut low = initial_hfov_rad.min(hard_max_rad);
+        let mut high = hard_max_rad;
+        for _ in 0..48 {
+            let middle = 0.5 * (low + high);
+            if self.plan_output(&view(middle)).is_some() {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        low
+    }
 }
 
 /// Horizontal field of view for a 35 mm-equivalent focal length (diagonal
@@ -655,6 +682,39 @@ mod tests {
         let geometry = full_geometry();
         let invalid = View::from_euler(0.0, 0.0, 0.0, 180.0_f64.to_radians(), Aspect::R16x9);
         assert!(geometry.plan_output(&invalid).is_none());
+    }
+
+    #[test]
+    fn maximum_hfov_stops_where_the_output_plan_stops() {
+        let geometry = full_geometry();
+        let initial = hfov_from_35mm_equiv(24.0, Aspect::R16x9).unwrap();
+        let hard_max = 179.99_f64.to_radians();
+        assert!(geometry
+            .plan_output(&View::from_euler(0.0, 0.0, 0.0, initial, Aspect::R16x9))
+            .is_some());
+        assert!(geometry
+            .plan_output(&View::from_euler(0.0, 0.0, 0.0, hard_max, Aspect::R16x9))
+            .is_none());
+        let maximum = geometry.max_output_hfov(Aspect::R16x9, initial, hard_max);
+        assert!(maximum > initial);
+        assert!(maximum < hard_max);
+        assert!(geometry
+            .plan_output(&View::from_euler(0.0, 0.0, 0.0, maximum, Aspect::R16x9))
+            .is_some());
+        assert!(geometry
+            .plan_output(&View::from_euler(0.0, 0.0, 0.0, maximum + 1e-5, Aspect::R16x9))
+            .is_none());
+    }
+
+    #[test]
+    fn maximum_hfov_can_reach_the_hard_guard() {
+        let geometry = geometry(1_000_000.0, 500_000.0, 1_000_000.0, 500_000.0, 0.0, 0.0, Pose::default());
+        let initial = hfov_from_35mm_equiv(24.0, Aspect::R16x9).unwrap();
+        let hard_max = 179.99_f64.to_radians();
+        assert_eq!(
+            geometry.max_output_hfov(Aspect::R16x9, initial, hard_max),
+            hard_max
+        );
     }
 
     #[test]
