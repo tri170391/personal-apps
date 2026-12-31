@@ -51,5 +51,9 @@ void main() {
     }
 
     vec2 texCoord = vec2(x / cropW, y / cropH);
+#ifdef IMPELLER_TARGET_OPENGLES
+    // Impeller's OpenGLES backend samples textures with a flipped Y origin.
+    texCoord.y = 1.0 - texCoord.y;
+#endif
     fragColor = texture(uTexture, texCoord);
 }

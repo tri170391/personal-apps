@@ -25,10 +25,10 @@ class PreviewPainter extends CustomPainter {
     if (size.isEmpty) return;
     shader.setFloat(0, size.width);
     shader.setFloat(1, size.height);
-    shader.setFloat(2, state.quatW);
-    shader.setFloat(3, state.quatX);
-    shader.setFloat(4, state.quatY);
-    shader.setFloat(5, state.quatZ);
+    shader.setFloat(2, state.quatX);
+    shader.setFloat(3, state.quatY);
+    shader.setFloat(4, state.quatZ);
+    shader.setFloat(5, state.quatW);
     shader.setFloat(6, math.tan(state.hfovDeg * math.pi / 360.0));
     shader.setFloat(7, summary.fullW);
     shader.setFloat(8, summary.fullH);
