@@ -143,10 +143,49 @@ pub(crate) fn render_ewa_with_source_progress<S: LinearSource>(
     progress: &mut dyn FnMut(f32),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<LinearImage, ResampleError> {
+    let plan = geometry.plan_output(view).ok_or(ResampleError::NoOutputPlan)?;
+    let expected_width = geometry.crop_w.round() as usize;
+    let expected_height = geometry.crop_h.round() as usize;
+    if source.width() != expected_width || source.height() != expected_height {
+        return Err(ResampleError::SourceSizeMismatch);
+    }
+    let mut output = LinearImage::new(plan.width as usize, plan.height as usize);
+    let width = plan.width as usize;
+    render_ewa_rows_with_source_progress(
+        geometry,
+        view,
+        &plan,
+        source,
+        &mut |output_y, row| {
+            let start = output_y * width;
+            output.pixels[start..start + width].copy_from_slice(row);
+        },
+        progress,
+        cancelled,
+    )?;
+    Ok(output)
+}
+
+/// EWA render row by row. The caller supplies a sink that receives each
+/// completed linear row; this lets the export path encode JPEG rows without
+/// retaining the whole output image. Source dimensions are validated against
+/// the GPano crop before any row is produced.
+pub(crate) fn render_ewa_rows_with_source_progress<S, F>(
+    geometry: &PanoGeometry,
+    view: &View,
+    plan: &OutputPlan,
+    source: &mut S,
+    on_row: &mut F,
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), ResampleError>
+where
+    S: LinearSource,
+    F: FnMut(usize, &[[f32; 3]]),
+{
     if cancelled() {
         return Err(ResampleError::Cancelled);
     }
-    let plan = geometry.plan_output(view).ok_or(ResampleError::NoOutputPlan)?;
     let expected_width = geometry.crop_w.round() as usize;
     let expected_height = geometry.crop_h.round() as usize;
     let source_width = source.width();
@@ -154,20 +193,22 @@ pub(crate) fn render_ewa_with_source_progress<S: LinearSource>(
     if source_width != expected_width || source_height != expected_height {
         return Err(ResampleError::SourceSizeMismatch);
     }
-    let _ = (plan.width, plan.height, plan.focal_px);
-    let mut output = LinearImage::new(plan.width as usize, plan.height as usize);
     let orientation = view.orientation.to_mat3();
     let support = EWA_LANCZOS_SHARP_SUPPORT;
+    let mut row = vec![[0.0_f32; 3]; plan.width as usize];
 
     for output_y in 0..plan.height {
         if cancelled() {
             return Err(ResampleError::Cancelled);
         }
+        row.fill([0.0; 3]);
         let y = plan.height as f64 / 2.0 - (output_y as f64 + 0.5);
         for output_x in 0..plan.width {
             let x = (output_x as f64 + 0.5) - plan.width as f64 / 2.0;
-            let mapping = map_output_pixel(geometry, &plan, orientation, x, y)
-                .ok_or_else(|| ResampleError::InvalidMapping(format!("at ({output_x}, {output_y})"))) ?;
+            let mapping = map_output_pixel(geometry, plan, orientation, x, y)
+                .ok_or_else(|| {
+                    ResampleError::InvalidMapping(format!("at ({output_x}, {output_y})"))
+                })?;
             let inverse_det = mapping.jacobian[0][0] * mapping.jacobian[1][1]
                 - mapping.jacobian[0][1] * mapping.jacobian[1][0];
             if !inverse_det.is_finite() || inverse_det.abs() < 1e-18 {
@@ -226,20 +267,21 @@ pub(crate) fn render_ewa_with_source_progress<S: LinearSource>(
             }
 
             if weight_sum != 0.0 && weight_sum.is_finite() {
-                output.pixels[output_y as usize * output.width + output_x as usize] = [
+                row[output_x as usize] = [
                     sum[0] / weight_sum,
                     sum[1] / weight_sum,
                     sum[2] / weight_sum,
                 ];
             }
         }
+        on_row(output_y as usize, &row);
         progress((output_y + 1) as f32 / plan.height as f32);
     }
 
     if cancelled() {
         return Err(ResampleError::Cancelled);
     }
-    Ok(output)
+    Ok(())
 }
 
 struct PixelMapping {

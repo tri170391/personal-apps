@@ -2,6 +2,7 @@
 //! conversion used by the preview and export paths.
 
 use std::fs::{File, OpenOptions};
+use std::cell::{Cell, RefCell};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
@@ -15,6 +16,7 @@ use crate::gpano::PanoGeometry;
 use crate::jpeg::{probe_jpeg, JpegError};
 use crate::metadata::{rewrite_jpeg_metadata, MetadataError};
 use crate::resample::{render_ewa_with_source_progress, LinearSource, ResampleError};
+use crate::resample::render_ewa_rows_with_source_progress;
 use crate::view::View;
 use crate::LinearImage;
 
@@ -443,7 +445,18 @@ pub fn encode_jpeg_v1(image: &LinearImage) -> Result<Vec<u8>, ImageError> {
         rgb.push(linear_to_srgb8(pixel[1]));
         rgb.push(linear_to_srgb8(pixel[2]));
     }
-    let encoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let mut started = start_jpeg_encoder_v1(width as usize, height as usize)?;
+    write_jpeg_scanlines_v1(&mut started, &rgb)?;
+    finish_jpeg_encoder_v1(started)
+}
+
+fn start_jpeg_encoder_v1(
+    width: usize,
+    height: usize,
+) -> Result<mozjpeg::compress::CompressStarted<Vec<u8>>, ImageError> {
+    let width = u16::try_from(width).map_err(|_| ImageError::DimensionTooLarge)?;
+    let height = u16::try_from(height).map_err(|_| ImageError::DimensionTooLarge)?;
+    let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut encoder = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_RGB);
         encoder.set_size(width as usize, height as usize);
         encoder.set_quality(95.0);
@@ -468,16 +481,41 @@ pub fn encode_jpeg_v1(image: &LinearImage) -> Result<Vec<u8>, ImageError> {
             payload.extend_from_slice(chunk);
             started.write_marker(mozjpeg::Marker::APP(2), &payload);
         }
-        started.write_scanlines(&rgb).map_err(|e| e.to_string())?;
-        started.finish().map_err(|e| e.to_string())
+        Ok::<_, String>(started)
     }));
-    match encoded {
-        Ok(Ok(output)) => Ok(output),
+    match started {
+        Ok(Ok(started)) => Ok(started),
         Ok(Err(error)) => Err(ImageError::Encode(error)),
         Err(_) => Err(ImageError::Encode("the JPEG encoder aborted".into())),
     }
 }
 
+fn write_jpeg_scanlines_v1(
+    started: &mut mozjpeg::compress::CompressStarted<Vec<u8>>,
+    rgb: &[u8],
+) -> Result<(), ImageError> {
+    let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        started.write_scanlines(rgb).map_err(|e| e.to_string())
+    }));
+    match written {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(ImageError::Encode(error)),
+        Err(_) => Err(ImageError::Encode("the JPEG encoder aborted".into())),
+    }
+}
+
+fn finish_jpeg_encoder_v1(
+    started: mozjpeg::compress::CompressStarted<Vec<u8>>,
+) -> Result<Vec<u8>, ImageError> {
+    let finished = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        started.finish().map_err(|e| e.to_string())
+    }));
+    match finished {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(error)) => Err(ImageError::Encode(error)),
+        Err(_) => Err(ImageError::Encode("the JPEG encoder aborted".into())),
+    }
+}
 /// Decode, EWA-resample and encode the projected view. This pixel pipeline
 /// does not yet rewrite metadata; the GPano-stripping wrapper is a separate
 /// export step.
@@ -566,23 +604,55 @@ fn render_jpeg_pixels_with_progress_context(
         return Err(ImageError::Cancelled);
     }
     progress(0.25);
-    let output = render_ewa_with_source_progress(
+    let plan = geometry
+        .plan_output(view)
+        .ok_or(ImageError::Resample(ResampleError::NoOutputPlan))?;
+    let mut encoder = start_jpeg_encoder_v1(plan.width as usize, plan.height as usize)?;
+    let failed = Cell::new(false);
+    let encoder_error: RefCell<Option<String>> = RefCell::new(None);
+    let mut rgb_row = Vec::with_capacity(plan.width as usize * 3);
+    let mut sink = |_output_y: usize, row: &[[f32; 3]]| {
+        if failed.get() {
+            return;
+        }
+        rgb_row.clear();
+        for pixel in row {
+            rgb_row.push(linear_to_srgb8(pixel[0]));
+            rgb_row.push(linear_to_srgb8(pixel[1]));
+            rgb_row.push(linear_to_srgb8(pixel[2]));
+        }
+        if let Err(error) = write_jpeg_scanlines_v1(&mut encoder, &rgb_row) {
+            *encoder_error.borrow_mut() = Some(match error {
+                ImageError::Encode(message) => message,
+                other => other.to_string(),
+            });
+            failed.set(true);
+        }
+    };
+    let cancel_render = || cancelled() || failed.get();
+    let render_result = render_ewa_rows_with_source_progress(
         geometry,
         view,
+        &plan,
         &mut source,
+        &mut sink,
         &mut |fraction| progress(0.25 + fraction * 0.60),
-        cancelled,
-    )
-    .map_err(|error| match error {
+        &cancel_render,
+    );
+    drop(source);
+    drop(sink);
+    if let Some(error) = encoder_error.into_inner() {
+        return Err(ImageError::Encode(error));
+    }
+    render_result.map_err(|error| match error {
         ResampleError::Cancelled => ImageError::Cancelled,
         other => ImageError::Resample(other),
     })?;
-    drop(source);
     progress(0.85);
     if cancelled() {
         return Err(ImageError::Cancelled);
     }
-    let encoded = encode_jpeg_v1(&output)?;
+    let encoded = finish_jpeg_encoder_v1(encoder)?;
     if cancelled() {
         return Err(ImageError::Cancelled);
     }
@@ -975,6 +1045,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn streamed_export_matches_full_render_and_encode_reference() {
+        let geometry = geometry_for(160, 80);
+        let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+        let mut source = LinearImage::new(160, 80);
+        for y in 0..80 {
+            for x in 0..160 {
+                source.pixels[y * 160 + x] = [
+                    x as f32 / 160.0,
+                    y as f32 / 80.0,
+                    ((x * 3 + y * 5) % 256) as f32 / 255.0,
+                ];
+            }
+        }
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let icc = probe_jpeg(&jpeg).unwrap().icc_profile;
+        let decoded = decode_upright_jpeg(&jpeg, 1).unwrap();
+        let full = decoded.to_linear_srgb_managed(icc.as_deref()).unwrap();
+        let expected = encode_jpeg_v1(
+            &crate::resample::render_ewa(&geometry, &view, &full).unwrap(),
+        )
+        .unwrap();
+        let actual = render_jpeg_pixels(&geometry, &view, &jpeg).unwrap();
+        assert_eq!(actual, expected);
     }
 
     fn scratch_test_dir(label: &str) -> std::path::PathBuf {
