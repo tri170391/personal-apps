@@ -1097,15 +1097,24 @@ fn render_jpeg_pixels_with_progress_context(
     let normalized_orientation = if orientation == 0 { 1 } else { orientation };
     let can_stream = (1..=8).contains(&normalized_orientation);
     let scratch_rows = if can_stream
-        && normalized_orientation == 1
+        && normalized_orientation <= 4
         && scratch_dir.is_some()
     {
-        needed_source_rows(geometry, view, &plan).map(|(first, last)| {
-            let start = (first / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
-            let end = (((last / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE)
-                .min(geometry.source_h as usize);
-            (start, end)
-        })
+        match needed_source_rows(geometry, view, &plan, cancelled) {
+            Ok(rows) => rows.map(|(first, last)| {
+                let start = (first / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
+                let end = (((last / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE)
+                    .min(geometry.source_h as usize);
+                if matches!(normalized_orientation, 3 | 4) {
+                    let height = geometry.source_h as usize;
+                    (height - end, height - start)
+                } else {
+                    (start, end)
+                }
+            }),
+            Err(ResampleError::Cancelled) => return Err(ImageError::Cancelled),
+            Err(error) => return Err(ImageError::Resample(error)),
+        }
     } else {
         None
     };
@@ -1970,7 +1979,7 @@ mod tests {
     }
 
     #[test]
-    fn row_cropped_scratch_export_matches_in_memory() {
+    fn row_cropped_scratch_export_matches_in_memory_for_non_transposed_orientations() {
         let geometry = geometry_for(1536, 768);
         let view = View::from_euler(
             0.0,
@@ -1980,8 +1989,14 @@ mod tests {
             Aspect::R16x9,
         );
         let plan = geometry.plan_output(&view).unwrap();
-        let (first, last) =
-            crate::resample::needed_source_rows(&geometry, &view, &plan).unwrap();
+        let (first, last) = crate::resample::needed_source_rows(
+            &geometry,
+            &view,
+            &plan,
+            &|| false,
+        )
+        .unwrap()
+        .unwrap();
         let tile_start = (first / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
         let tile_end =
             (((last / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE).min(geometry.source_h as usize);
@@ -2000,20 +2015,24 @@ mod tests {
             }
         }
         let jpeg = encode_jpeg_v1(&source).unwrap();
-        let baseline = export_jpeg(&geometry, &view, &jpeg).unwrap();
-        let directory = scratch_test_dir("cropped-export");
-        let scratch = export_jpeg_with_progress_scratch(
-            &geometry,
-            &view,
-            &jpeg,
-            Some(&directory),
-            &mut |_| {},
-            &|| false,
-        )
-        .unwrap();
-        assert_eq!(scratch, baseline);
-        assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
-        let _ = std::fs::remove_dir_all(&directory);
+        for orientation in 1..=4 {
+            let mut oriented = geometry.clone();
+            oriented.exif_orientation = orientation;
+            let baseline = export_jpeg(&oriented, &view, &jpeg).unwrap();
+            let directory = scratch_test_dir(&format!("cropped-export-{orientation}"));
+            let scratch = export_jpeg_with_progress_scratch(
+                &oriented,
+                &view,
+                &jpeg,
+                Some(&directory),
+                &mut |_| {},
+                &|| false,
+            )
+            .unwrap();
+            assert_eq!(scratch, baseline, "orientation {orientation} differed");
+            assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+            let _ = std::fs::remove_dir_all(&directory);
+        }
     }
 
     #[test]
