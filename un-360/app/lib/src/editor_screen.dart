@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -16,7 +15,6 @@ import 'rust/api/editor.dart';
 import 'rust/api/preview.dart';
 import 'rust/api/source.dart';
 
-enum _ExportAction { save, share }
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen({
@@ -842,14 +840,13 @@ class _EditorScreenState extends State<EditorScreen> {
     _apply(editorReset(sessionId: widget.sessionId));
   }
 
-  Future<void> _export({bool share = false}) async {
+  Future<void> _export() async {
     if (_exporting || !_state.canExport) return;
     setState(() {
       _exporting = true;
     });
     String? tempPath;
     int? jobId;
-    var keepTemp = false;
     try {
       final directory = await getTemporaryDirectory();
       await _sweepStaleExports(directory);
@@ -890,21 +887,12 @@ class _EditorScreenState extends State<EditorScreen> {
       final fileName = status.suggestedName.isNotEmpty
           ? status.suggestedName
           : 'un-360.jpg';
-      if (share) {
-        final shared = await _shareExport(outputPath);
-        if (!mounted) return;
-        if (shared) {
-          keepTemp = true;
-          _showMessage('Opened the Android share sheet.');
-        }
+      final saved = await _saveExport(outputPath, fileName);
+      if (!mounted) return;
+      if (saved) {
+        _showMessage('Saved flattened JPEG.');
       } else {
-        final saved = await _saveExport(outputPath, fileName);
-        if (!mounted) return;
-        if (saved) {
-          _showMessage('Saved flattened JPEG.');
-        } else {
-          _showMessage('Save cancelled.');
-        }
+        _showMessage('Save cancelled.');
       }
     } catch (error) {
       if (mounted) {
@@ -914,7 +902,7 @@ class _EditorScreenState extends State<EditorScreen> {
       if (jobId != null) {
         editorExportCleanup(jobId: jobId);
       }
-      if (tempPath != null && !keepTemp) {
+      if (tempPath != null) {
         try {
           final file = File(tempPath);
           if (await file.exists()) {
@@ -934,7 +922,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Future<void> _openExportSheet() async {
     if (_exporting || !_state.canExport) return;
-    final action = await showModalBottomSheet<_ExportAction>(
+    final shouldExport = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -1111,28 +1099,17 @@ class _EditorScreenState extends State<EditorScreen> {
                       children: [
                         Expanded(
                           child: OutlinedButton(
-                            onPressed: () => Navigator.of(sheetContext).pop(),
+                            onPressed: () => Navigator.of(sheetContext).pop(false),
                             child: const Text('Cancel'),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: canStartExport
-                                ? () => Navigator.of(sheetContext)
-                                    .pop(_ExportAction.share)
-                                : null,
-                            child: const Text('Share'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: FilledButton(
                             onPressed: canStartExport
-                                ? () => Navigator.of(sheetContext)
-                                    .pop(_ExportAction.save)
+                                ? () => Navigator.of(sheetContext).pop(true)
                                 : null,
-                            child: const Text('Save'),
+                            child: const Text('Export'),
                           ),
                         ),
                       ],
@@ -1145,8 +1122,8 @@ class _EditorScreenState extends State<EditorScreen> {
         );
       },
     );
-    if (action == null || !mounted) return;
-    await _export(share: action == _ExportAction.share);
+    if (shouldExport != true || !mounted) return;
+    await _export();
   }
 
   Future<void> _sweepStaleExports(Directory directory) async {
@@ -1172,25 +1149,6 @@ class _EditorScreenState extends State<EditorScreen> {
       }
     } catch (_) {
       // Temporary-directory cleanup is best effort.
-    }
-  }
-
-  Future<bool> _shareExport(String path) async {
-    const channel = MethodChannel('com.aio.un360/share');
-    try {
-      final shared =
-          await channel.invokeMethod<bool>('shareFile', {'path': path});
-      return shared ?? false;
-    } on PlatformException catch (error) {
-      if (mounted) {
-        _showMessage('Could not share the export: ${error.message ?? error.code}');
-      }
-      return false;
-    } catch (error) {
-      if (mounted) {
-        _showMessage('Could not share the export: $error');
-      }
-      return false;
     }
   }
 
