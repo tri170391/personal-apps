@@ -360,3 +360,28 @@ fn malformed_exif_orientation_is_handled_without_panicking() {
         let _ = normalize_exif_orientation(&mutated);
     }
 }
+
+#[test]
+fn deep_and_wide_xmp_packets_are_handled_without_panicking() {
+    let mut deep = format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" xmlns:GPano=\"{GPANO_NAMESPACE}\">"
+    );
+    for _ in 0..1500 {
+        deep.push_str("<x:a>");
+    }
+    deep.push_str("<x:b/>");
+    for _ in 0..1500 {
+        deep.push_str("</x:a>");
+    }
+    deep.push_str("</x:xmpmeta>");
+    let _ = strip_gpano_from_xmp(&deep);
+
+    let mut wide = format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" xmlns:GPano=\"{GPANO_NAMESPACE}\">"
+    );
+    for _ in 0..2000 {
+        wide.push_str("<x:a/>");
+    }
+    wide.push_str("</x:xmpmeta>");
+    let _ = strip_gpano_from_xmp(&wide);
+}
