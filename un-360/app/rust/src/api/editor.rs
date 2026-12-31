@@ -16,7 +16,7 @@ use un360_core::{
 
 const DEFAULT_FOCAL_35MM: f64 = 24.0;
 const MIN_HFOV_DEG: f64 = 1.0;
-const MAX_HFOV_DEG: f64 = 179.0;
+const MAX_HFOV_DEG: f64 = 179.99;
 
 #[derive(Debug, Clone)]
 pub struct EditorState {
@@ -89,6 +89,7 @@ struct Session {
     aspect: Aspect,
     view: View,
     home: View,
+    max_hfov_rad: f64,
 }
 
 static NEXT_SESSION_ID: AtomicU32 = AtomicU32::new(1);
@@ -107,9 +108,8 @@ fn hfov_limits_rad() -> (f64, f64) {
     )
 }
 
-fn clamp_hfov(hfov: f64) -> f64 {
-    let (min, max) = hfov_limits_rad();
-    hfov.clamp(min, max)
+fn clamp_hfov(session: &Session, hfov: f64) -> f64 {
+    hfov.clamp(MIN_HFOV_DEG.to_radians(), session.max_hfov_rad)
 }
 
 fn with_hfov(view: &View, hfov: f64) -> View {
@@ -122,6 +122,28 @@ fn with_hfov(view: &View, hfov: f64) -> View {
 
 fn view_is_exportable(geometry: &PanoGeometry, view: &View) -> bool {
     geometry.is_fully_covered(view) && geometry.plan_output(view).is_some()
+}
+
+/// The fixed top end is only a safety guard just below 180 degrees. The actual
+/// upper limit comes from the output plan, so wide views stop where the
+/// rectilinear output would stop being representable (and/or would be too
+/// small for the source geometry).
+fn max_exportable_hfov(geometry: &PanoGeometry, initial: &View) -> f64 {
+    let hard_max = MAX_HFOV_DEG.to_radians();
+    if geometry.plan_output(&with_hfov(initial, hard_max)).is_some() {
+        return hard_max;
+    }
+    let mut low = initial.hfov_rad.min(hard_max);
+    let mut high = hard_max;
+    for _ in 0..48 {
+        let middle = 0.5 * (low + high);
+        if geometry.plan_output(&with_hfov(initial, middle)).is_some() {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    low
 }
 
 /// Find the largest view no wider than the default that still fits the
@@ -159,7 +181,8 @@ fn initial_fitted_view(geometry: &PanoGeometry, aspect: Aspect) -> Result<View, 
 fn state_for(session_id: u32, session: &Session) -> EditorState {
     let (yaw, pitch, roll) = session.view.yaw_pitch_roll_rad();
     let plan = session.geometry.plan_output(&session.view);
-    let (min_hfov, max_hfov) = hfov_limits_rad();
+    let min_hfov = MIN_HFOV_DEG.to_radians();
+    let max_hfov = session.max_hfov_rad;
     let min_focal = focal_35mm_equiv_from_hfov(max_hfov, session.aspect).unwrap_or(0.0);
     let max_focal = focal_35mm_equiv_from_hfov(min_hfov, session.aspect).unwrap_or(0.0);
     EditorState {
@@ -239,6 +262,7 @@ pub fn editor_open(path: String, aspect: String) -> EditorOpenResult {
             }
         }
     };
+    let max_hfov_rad = max_exportable_hfov(&geometry, &initial);
     let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     let session = Session {
         source_path: path,
@@ -246,6 +270,7 @@ pub fn editor_open(path: String, aspect: String) -> EditorOpenResult {
         aspect,
         view: initial.clone(),
         home: initial,
+        max_hfov_rad,
     };
     let state = state_for(session_id, &session);
     if let Ok(mut store) = sessions().lock() {
@@ -334,7 +359,7 @@ pub fn editor_zoom(session_id: u32, factor: f64) -> EditorStateResult {
     let Some(session) = store.get_mut(&session_id) else {
         return EditorStateResult::error("editor session is not open");
     };
-    let hfov = clamp_hfov(session.view.hfov_rad / factor);
+    let hfov = clamp_hfov(session, session.view.hfov_rad / factor);
     let target = with_hfov(&session.view, hfov);
     let state = commit_view(session_id, session, target);
     EditorStateResult::ok(state)
@@ -382,7 +407,7 @@ pub fn editor_set_focal(session_id: u32, focal_35mm: f64) -> EditorStateResult {
     let Some(hfov) = hfov_from_35mm_equiv(focal_35mm, session.aspect) else {
         return EditorStateResult::error("cannot derive a field of view from that focal length");
     };
-    let target = with_hfov(&session.view, clamp_hfov(hfov));
+    let target = with_hfov(&session.view, clamp_hfov(session, hfov));
     let state = commit_view(session_id, session, target);
     EditorStateResult::ok(state)
 }
@@ -419,7 +444,7 @@ pub fn editor_set_view(
         yaw_deg.to_radians(),
         pitch_deg.clamp(-90.0, 90.0).to_radians(),
         -horizon_correction_deg.to_radians(),
-        clamp_hfov(hfov),
+        clamp_hfov(session, hfov),
         session.aspect,
     );
     let state = commit_view(session_id, session, target);
