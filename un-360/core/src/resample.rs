@@ -352,16 +352,18 @@ struct PixelMapping {
     jacobian: [[f64; 2]; 2],
 }
 
-/// Conservative upright source rectangle touched by the base-resolution EWA
-/// samples, returned as inclusive `(min_x, max_x, min_y, max_y)`. Returns
-/// `None` when any output pixel would select a prefilter level (whose tile
-/// bands can extend beyond the base footprint) or when a sample cannot be
-/// mapped. If wrapped x samples cross the longitude seam, x is conservatively
-/// expanded to the full source width while y cropping is still retained.
+/// Conservative upright source rectangle touched by the EWA samples (including
+/// the whole prefilter tile bands when a prefilter level is selected), returned
+/// as inclusive `(min_x, max_x, min_y, max_y)`. Returns `None` when a sample
+/// cannot be mapped or no source sample is reachable. If wrapped x samples
+/// cross the longitude seam, x is conservatively expanded to the full source
+/// width while y cropping is still retained.
 pub(crate) fn needed_source_rect(
     geometry: &PanoGeometry,
     view: &View,
     plan: &OutputPlan,
+    prefilter_levels: &[PrefilterLevel],
+    tile_edge: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<(usize, usize, usize, usize)>, ResampleError> {
     let source_width = geometry.crop_w.round() as usize;
@@ -392,9 +394,69 @@ pub(crate) fn needed_source_rect(
             let j11 = mapping.jacobian[1][1];
             let extent_x = support * (j00 * j00 + j01 * j01).sqrt();
             let extent_y = support * (j10 * j10 + j11 * j11).sqrt();
+            let mut selected_level = None;
             if extent_x.max(extent_y) > PREFILTER_SUPPORT_THRESHOLD {
-                return Ok(None);
+                for (index, level) in prefilter_levels.iter().enumerate() {
+                    selected_level = Some((index, *level));
+                    let level_extent = (extent_x / level.scale_x)
+                        .max(extent_y / level.scale_y);
+                    if level_extent <= PREFILTER_SUPPORT_THRESHOLD {
+                        break;
+                    }
+                }
             }
+            if let Some((_, level)) = selected_level {
+                let point_x = mapping.point.x / level.scale_x;
+                let point_y = mapping.point.y / level.scale_y;
+                let lj00 = j00 / level.scale_x;
+                let lj01 = j01 / level.scale_x;
+                let lj10 = j10 / level.scale_y;
+                let lj11 = j11 / level.scale_y;
+                let level_extent_x = support * (lj00 * lj00 + lj01 * lj01).sqrt();
+                let level_extent_y = support * (lj10 * lj10 + lj11 * lj11).sqrt();
+                let min_level_x = (point_x - level_extent_x - 0.5).floor() as i64;
+                let max_level_x = (point_x + level_extent_x - 0.5).ceil() as i64;
+                let min_level_y = (point_y - level_extent_y - 0.5).floor() as i64;
+                let max_level_y = (point_y + level_extent_y - 0.5).ceil() as i64;
+                let x_seam = geometry.wraps_longitude
+                    && (min_level_x < 0 || max_level_x >= level.width as i64);
+                if x_seam {
+                    full_width_x = true;
+                } else {
+                    if max_level_x < 0 || min_level_x >= level.width as i64 {
+                        continue;
+                    }
+                    let x0 = min_level_x.max(0) as usize;
+                    let x1 = max_level_x.min(level.width as i64 - 1) as usize;
+                    let tx0 = x0 / tile_edge;
+                    let tx1 = x1 / tile_edge;
+                    let level_x0 = tx0 * tile_edge;
+                    let level_x1 = ((tx1 + 1) * tile_edge).min(level.width);
+                    let source_x0 = (level_x0 as f64 * level.scale_x).floor() as usize;
+                    let source_x1 =
+                        ((level_x1 as f64 * level.scale_x).ceil() as usize).min(source_width);
+                    if source_x1 > source_x0 {
+                        min_x = min_x.min(source_x0);
+                        max_x = max_x.max(source_x1 - 1);
+                    }
+                }
+                if max_level_y < 0 || min_level_y >= level.height as i64 {
+                    continue;
+                }
+                let y0 = min_level_y.max(0) as usize;
+                let y1 = max_level_y.min(level.height as i64 - 1) as usize;
+                let ty0 = y0 / tile_edge;
+                let ty1 = y1 / tile_edge;
+                let level_y0 = ty0 * tile_edge;
+                let level_y1 = ((ty1 + 1) * tile_edge).min(level.height);
+                let source_y0 = (level_y0 as f64 * level.scale_y).floor() as usize;
+                let source_y1 =
+                    ((level_y1 as f64 * level.scale_y).ceil() as usize).min(source_height);
+                if source_y1 > source_y0 {
+                    min_y = min_y.min(source_y0);
+                    max_y = max_y.max(source_y1 - 1);
+                }
+            } else {
             let first_x = (mapping.point.x - extent_x - 0.5).floor() as i64;
             let last_x = (mapping.point.x + extent_x - 0.5).ceil() as i64;
             if geometry.wraps_longitude {
@@ -418,11 +480,15 @@ pub(crate) fn needed_source_rect(
             }
             min_y = min_y.min(first.max(0) as usize);
             max_y = max_y.max(last.min(source_height as i64 - 1) as usize);
+            }
         }
     }
     if full_width_x {
         min_x = 0;
         max_x = source_width - 1;
+    }
+    if min_x == usize::MAX || min_y == usize::MAX {
+        return Ok(None);
     }
     Ok(Some((min_x, max_x, min_y, max_y)))
 }

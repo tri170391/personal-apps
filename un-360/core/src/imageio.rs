@@ -178,6 +178,40 @@ fn validate_output_dimensions(width: u32, height: u32) -> Result<(), ImageError>
 
 static NEXT_SOURCE_TEMP: AtomicU64 = AtomicU64::new(0);
 
+fn prefilter_levels_for(width: usize, height: usize) -> Vec<PrefilterLevel> {
+    let mut levels = Vec::new();
+    let mut current_width = width;
+    let mut current_height = height;
+    loop {
+        let level_width = current_width.div_ceil(2);
+        let level_height = current_height.div_ceil(2);
+        if level_width < MIN_PREFILTER_EDGE || level_height < MIN_PREFILTER_EDGE {
+            break;
+        }
+        let scale_x = width as f64 / level_width as f64;
+        let scale_y = height as f64 / level_height as f64;
+        let max_region_width = if level_width > LINEAR_TILE_EDGE {
+            (LINEAR_TILE_EDGE as f64 * scale_x).min(width as f64).ceil()
+        } else {
+            width as f64
+        };
+        let one_row_bytes =
+            max_region_width * scale_y.ceil() * 3.0 * std::mem::size_of::<f32>() as f64;
+        if one_row_bytes > PREFILTER_BAND_BYTES as f64 {
+            break;
+        }
+        levels.push(PrefilterLevel {
+            width: level_width,
+            height: level_height,
+            scale_x,
+            scale_y,
+        });
+        current_width = level_width;
+        current_height = level_height;
+    }
+    levels
+}
+
 /// Remove source scratch files left by a process that died before the guard
 /// could drop them. Only matching files older than a day are touched, so an
 /// active export in the same directory is never disturbed.
@@ -608,44 +642,18 @@ impl LinearTileCache {
         let converter = LinearConverter::new(icc)?;
         let tiles_x = width.div_ceil(LINEAR_TILE_EDGE);
         let tiles_y = height.div_ceil(LINEAR_TILE_EDGE);
-        let mut prefilter_levels = Vec::new();
-        let mut current_width = width;
-        let mut current_height = height;
-        loop {
-            let level_width = current_width.div_ceil(2);
-            let level_height = current_height.div_ceil(2);
-            if level_width < MIN_PREFILTER_EDGE || level_height < MIN_PREFILTER_EDGE {
-                break;
-            }
-            let scale_x = width as f64 / level_width as f64;
-            let scale_y = height as f64 / level_height as f64;
-            let max_region_width = if level_width > LINEAR_TILE_EDGE {
-                (LINEAR_TILE_EDGE as f64 * scale_x)
-                    .min(width as f64)
-                    .ceil()
-            } else {
-                width as f64
-            };
-            let one_row_bytes =
-                max_region_width * scale_y.ceil() * 3.0 * std::mem::size_of::<f32>() as f64;
-            if one_row_bytes > PREFILTER_BAND_BYTES as f64 {
-                break;
-            }
-            let tiles_x = level_width.div_ceil(LINEAR_TILE_EDGE);
-            let tiles_y = level_height.div_ceil(LINEAR_TILE_EDGE);
-            prefilter_levels.push(PrefilterLevelCache {
-                info: PrefilterLevel {
-                    width: level_width,
-                    height: level_height,
-                    scale_x,
-                    scale_y,
-                },
-                tiles: (0..tiles_x * tiles_y).map(|_| None).collect(),
-                tiles_x,
-            });
-            current_width = level_width;
-            current_height = level_height;
-        }
+        let prefilter_levels: Vec<PrefilterLevelCache> = prefilter_levels_for(width, height)
+            .into_iter()
+            .map(|info| {
+                let tiles_x = info.width.div_ceil(LINEAR_TILE_EDGE);
+                let tiles_y = info.height.div_ceil(LINEAR_TILE_EDGE);
+                PrefilterLevelCache {
+                    info,
+                    tiles: (0..tiles_x * tiles_y).map(|_| None).collect(),
+                    tiles_x,
+                }
+            })
+            .collect();
         let prefilter_capacity = if prefilter_levels.is_empty() {
             0
         } else {
@@ -1144,8 +1152,20 @@ fn render_jpeg_pixels_with_progress_context(
     let orientation = geometry.exif_orientation;
     let normalized_orientation = if orientation == 0 { 1 } else { orientation };
     let can_stream = (1..=8).contains(&normalized_orientation);
+    let prefilter_levels = if can_stream && scratch_dir.is_some() {
+        prefilter_levels_for(geometry.source_w as usize, geometry.source_h as usize)
+    } else {
+        Vec::new()
+    };
     let (scratch_rows, scratch_columns) = if can_stream && scratch_dir.is_some() {
-        match needed_source_rect(geometry, view, &plan, cancelled) {
+        match needed_source_rect(
+            geometry,
+            view,
+            &plan,
+            &prefilter_levels,
+            LINEAR_TILE_EDGE,
+            cancelled,
+        ) {
             Ok(Some((min_x, max_x, min_y, max_y))) => {
                 let x0 = (min_x / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
                 let x1 = (((max_x / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE)
@@ -2107,10 +2127,13 @@ mod tests {
             Aspect::R16x9,
         );
         let plan = geometry.plan_output(&view).unwrap();
+        let levels = prefilter_levels_for(geometry.source_w as usize, geometry.source_h as usize);
         let (min_x, max_x, min_y, max_y) = crate::resample::needed_source_rect(
             &geometry,
             &view,
             &plan,
+            &levels,
+            LINEAR_TILE_EDGE,
             &|| false,
         )
         .unwrap()
@@ -2138,9 +2161,16 @@ mod tests {
         );
         let seam_plan = geometry.plan_output(&seam_view).unwrap();
         let (seam_min_x, seam_max_x, seam_min_y, seam_max_y) =
-            crate::resample::needed_source_rect(&geometry, &seam_view, &seam_plan, &|| false)
-                .unwrap()
-                .unwrap();
+            crate::resample::needed_source_rect(
+                &geometry,
+                &seam_view,
+                &seam_plan,
+                &levels,
+                LINEAR_TILE_EDGE,
+                &|| false,
+            )
+            .unwrap()
+            .unwrap();
         assert_eq!(
             (seam_min_x, seam_max_x),
             (0, geometry.source_w as usize - 1),
@@ -2184,6 +2214,53 @@ mod tests {
             assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
             let _ = std::fs::remove_dir_all(&directory);
         }
+    }
+
+    #[test]
+    fn prefilter_scratch_export_matches_in_memory() {
+        let geometry = geometry_for(1536, 768);
+        let view = View::from_euler(0.0, 0.0, 0.0, 150.0_f64.to_radians(), Aspect::R16x9);
+        let levels = prefilter_levels_for(geometry.source_w as usize, geometry.source_h as usize);
+        assert!(!levels.is_empty(), "expected a prefilter pyramid");
+        let plan = geometry.plan_output(&view).unwrap();
+        assert!(
+            crate::resample::needed_source_rect(
+                &geometry,
+                &view,
+                &plan,
+                &levels,
+                LINEAR_TILE_EDGE,
+                &|| false,
+            )
+            .unwrap()
+            .is_some(),
+            "prefilter path must have a source rectangle"
+        );
+        let mut source = LinearImage::new(1536, 768);
+        for y in 0..768 {
+            for x in 0..1536 {
+                source.pixels[y * 1536 + x] = [
+                    x as f32 / 1536.0,
+                    y as f32 / 768.0,
+                    ((x * 7 + y * 11) % 256) as f32 / 255.0,
+                ];
+            }
+        }
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let baseline = export_jpeg(&geometry, &view, &jpeg).unwrap();
+        let directory = scratch_test_dir("prefilter-export");
+        let scratch = export_jpeg_with_progress_scratch(
+            &geometry,
+            &view,
+            &jpeg,
+            Some(&directory),
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(scratch, baseline);
+        assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
