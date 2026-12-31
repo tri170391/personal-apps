@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/preview.dart';
 import 'api/simple.dart';
 import 'api/source.dart';
 
@@ -51,6 +52,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SourceSummary? dco_decode_opt_box_autoadd_source_summary(dynamic raw);
+
+  @protected
+  PreviewTexture dco_decode_preview_texture(dynamic raw);
 
   @protected
   SourceProbeResult dco_decode_source_probe_result(dynamic raw);
@@ -103,6 +107,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SourceSummary? sse_decode_opt_box_autoadd_source_summary(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PreviewTexture sse_decode_preview_texture(SseDeserializer deserializer);
 
   @protected
   SourceProbeResult sse_decode_source_probe_result(
@@ -163,6 +170,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_source_summary(
     SourceSummary? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_preview_texture(
+    PreviewTexture self,
     SseSerializer serializer,
   );
 

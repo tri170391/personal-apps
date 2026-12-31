@@ -6,6 +6,7 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
+import 'api/preview.dart';
 import 'api/simple.dart';
 import 'api/source.dart';
 
@@ -53,6 +54,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SourceSummary? dco_decode_opt_box_autoadd_source_summary(dynamic raw);
+
+  @protected
+  PreviewTexture dco_decode_preview_texture(dynamic raw);
 
   @protected
   SourceProbeResult dco_decode_source_probe_result(dynamic raw);
@@ -105,6 +109,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SourceSummary? sse_decode_opt_box_autoadd_source_summary(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PreviewTexture sse_decode_preview_texture(SseDeserializer deserializer);
 
   @protected
   SourceProbeResult sse_decode_source_probe_result(
@@ -165,6 +172,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_source_summary(
     SourceSummary? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_preview_texture(
+    PreviewTexture self,
     SseSerializer serializer,
   );
 
