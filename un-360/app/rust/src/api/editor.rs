@@ -16,7 +16,7 @@ use un360_core::{
 
 const DEFAULT_FOCAL_35MM: f64 = 24.0;
 const MIN_HFOV_DEG: f64 = 1.0;
-const MAX_HFOV_DEG: f64 = 150.0;
+const MAX_HFOV_DEG: f64 = 179.0;
 
 #[derive(Debug, Clone)]
 pub struct EditorState {

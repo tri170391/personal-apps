@@ -493,7 +493,7 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
           const SizedBox(height: 10),
           FilledButton.icon(
-            onPressed: (_state.canExport && !_exporting) ? _export : null,
+            onPressed: (_state.canExport && !_exporting) ? _openExportSheet : null,
             icon: _exporting
                 ? const SizedBox(
                     width: 16,
@@ -916,6 +916,108 @@ class _EditorScreenState extends State<EditorScreen> {
         });
       }
     }
+  }
+
+  Future<void> _openExportSheet() async {
+    if (_exporting || !_state.canExport) return;
+    final shouldExport = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final scheme = Theme.of(sheetContext).colorScheme;
+        final textTheme = Theme.of(sheetContext).textTheme;
+        final suggestedName = editorSuggestedFilename(
+          sessionId: widget.sessionId,
+        );
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Export flat JPEG',
+                      style: textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Export uses the same orientation, focal length and aspect ratio as the preview, sampled at native resolution.',
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    _infoRow(scheme, textTheme, 'Aspect', _state.aspect),
+                    _infoRow(
+                      scheme,
+                      textTheme,
+                      'Output',
+                      '${_state.outputW} × ${_state.outputH} px',
+                    ),
+                    _infoRow(
+                      scheme,
+                      textTheme,
+                      'Focal length',
+                      '${_formatFocal(_state.focal35Mm)} mm · 35 mm equivalent',
+                    ),
+                    _infoRow(
+                      scheme,
+                      textTheme,
+                      'Field of view',
+                      '${_state.hfovDeg.toStringAsFixed(1)}° × ${_state.vfovDeg.toStringAsFixed(1)}°',
+                    ),
+                    _infoRow(scheme, textTheme, 'Colour', 'sRGB JPEG · embedded ICC'),
+                    _infoRow(scheme, textTheme, 'Quality', '95 · 4:4:4'),
+                    _infoRow(
+                      scheme,
+                      textTheme,
+                      'Filename',
+                      suggestedName.isEmpty ? 'un-360.jpg' : suggestedName,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'GPano XMP is removed and EXIF Orientation is set to upright. Ordinary EXIF, GPS, other XMP, IPTC and comments are retained. The source file is never modified.',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => Navigator.of(sheetContext).pop(false),
+                            child: const Text('Cancel'),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: () => Navigator.of(sheetContext).pop(true),
+                            child: const Text('Export'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    if (shouldExport != true || !mounted) return;
+    await _export();
   }
 
   Future<bool> _saveExport(String path, String fileName) async {
