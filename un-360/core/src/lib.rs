@@ -8,6 +8,7 @@ pub mod gpano;
 pub mod colour;
 pub mod imageio;
 pub mod jpeg;
+pub mod metadata;
 pub mod resample;
 pub mod view;
 
@@ -17,7 +18,7 @@ pub use colour::{
 };
 pub use jpeg::{probe_jpeg, JpegError, JpegProbe};
 pub use imageio::{
-    decode_preview_rgba, decode_upright_jpeg, encode_jpeg_v1, render_jpeg_pixels,
+    decode_preview_rgba, decode_upright_jpeg, encode_jpeg_v1, export_jpeg, render_jpeg_pixels,
     DecodedImage, ImageError, PreviewImage,
 };
 pub use resample::{

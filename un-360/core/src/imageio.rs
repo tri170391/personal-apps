@@ -6,6 +6,7 @@ use thiserror::Error;
 use crate::colour::{rgb8_to_linear_srgb, rgb8_to_srgb8, srgb_profile_icc, ColourError};
 use crate::gpano::PanoGeometry;
 use crate::jpeg::{probe_jpeg, JpegError};
+use crate::metadata::{rewrite_jpeg_metadata, MetadataError};
 use crate::resample::{render_ewa, ResampleError};
 use crate::view::View;
 use crate::LinearImage;
@@ -37,6 +38,8 @@ pub enum ImageError {
     Jpeg(#[from] JpegError),
     #[error(transparent)]
     Colour(#[from] ColourError),
+    #[error(transparent)]
+    Metadata(#[from] MetadataError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,6 +235,17 @@ pub fn render_jpeg_pixels(
     let linear = decoded.to_linear_srgb_managed(icc.as_deref())?;
     let output = render_ewa(geometry, view, &linear)?;
     encode_jpeg_v1(&output)
+}
+
+/// Full export: colour-managed full-resolution render, sRGB JPEG encode,
+/// then source metadata carried over minus GPano and normalised Orientation.
+pub fn export_jpeg(
+    geometry: &PanoGeometry,
+    view: &View,
+    source_jpeg: &[u8],
+) -> Result<Vec<u8>, ImageError> {
+    let encoded = render_jpeg_pixels(geometry, view, source_jpeg)?;
+    Ok(rewrite_jpeg_metadata(source_jpeg, &encoded)?)
 }
 
 /// Downscaled, upright sRGB preview in RGBA8 form for the GPU preview path.
