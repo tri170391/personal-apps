@@ -13,7 +13,8 @@ pub mod view;
 pub use gpano::{GeometryError, PanoGeometry, Pose, SourceError, ValidationState};
 pub use jpeg::{probe_jpeg, JpegError, JpegProbe};
 pub use imageio::{
-    decode_upright_jpeg, encode_jpeg_v1, render_jpeg_pixels, DecodedImage, ImageError,
+    decode_preview_rgba, decode_upright_jpeg, encode_jpeg_v1, render_jpeg_pixels,
+    DecodedImage, ImageError, PreviewImage,
 };
 pub use resample::{
     ewa_lanczos_sharp_weight, jinc, render_ewa, EWA_LANCZOS_SHARP_BLUR,

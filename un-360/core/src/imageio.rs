@@ -27,6 +27,8 @@ pub enum ImageError {
     },
     #[error("image dimension exceeds the JPEG encoder limit")]
     DimensionTooLarge,
+    #[error("preview maximum edge must be greater than zero")]
+    InvalidPreviewMaxEdge,
     #[error(transparent)]
     Resample(#[from] ResampleError),
 }
@@ -195,6 +197,88 @@ pub fn render_jpeg_pixels(
     encode_jpeg_v1(&output)
 }
 
+/// Downscaled, upright sRGB preview in RGBA8 form for the GPU preview path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Decode a JPEG for preview and box-downsample it so its longest edge is at
+/// most `max_edge`. This never upscales and never replaces the full-resolution
+/// export decode. Preview colour is sRGB8 because the preview texture only
+/// drives composition on screen; the export path converts to linear light.
+pub fn decode_preview_rgba(
+    bytes: &[u8],
+    orientation: u16,
+    max_edge: u32,
+) -> Result<PreviewImage, ImageError> {
+    if max_edge == 0 {
+        return Err(ImageError::InvalidPreviewMaxEdge);
+    }
+    let source = decode_upright_jpeg(bytes, orientation)?;
+    let source_w = source.width as usize;
+    let source_h = source.height as usize;
+    let long_edge = source_w.max(source_h);
+    let (out_w, out_h) = if long_edge as u32 <= max_edge {
+        (source_w, source_h)
+    } else {
+        let scale = max_edge as f64 / long_edge as f64;
+        (
+            ((source_w as f64 * scale).round() as usize).max(1),
+            ((source_h as f64 * scale).round() as usize).max(1),
+        )
+    };
+    let mut rgba = vec![0u8; out_w * out_h * 4];
+    let scale_x = source_w as f64 / out_w as f64;
+    let scale_y = source_h as f64 / out_h as f64;
+    for target_y in 0..out_h {
+        let y0 = target_y as f64 * scale_y;
+        let y1 = (target_y + 1) as f64 * scale_y;
+        let source_y0 = y0.floor() as usize;
+        let source_y1 = (y1.ceil() as usize).min(source_h);
+        for target_x in 0..out_w {
+            let x0 = target_x as f64 * scale_x;
+            let x1 = (target_x + 1) as f64 * scale_x;
+            let source_x0 = x0.floor() as usize;
+            let source_x1 = (x1.ceil() as usize).min(source_w);
+            let mut sum = [0.0_f64; 3];
+            let mut weight_sum = 0.0_f64;
+            for sy in source_y0..source_y1 {
+                let wy = (y1.min((sy + 1) as f64) - y0.max(sy as f64)).max(0.0);
+                if wy <= 0.0 {
+                    continue;
+                }
+                for sx in source_x0..source_x1 {
+                    let wx = (x1.min((sx + 1) as f64) - x0.max(sx as f64)).max(0.0);
+                    if wx <= 0.0 {
+                        continue;
+                    }
+                    let weight = wx * wy;
+                    let index = (sy * source_w + sx) * 3;
+                    sum[0] += source.rgb[index] as f64 * weight;
+                    sum[1] += source.rgb[index + 1] as f64 * weight;
+                    sum[2] += source.rgb[index + 2] as f64 * weight;
+                    weight_sum += weight;
+                }
+            }
+            let target = (target_y * out_w + target_x) * 4;
+            if weight_sum > 0.0 {
+                rgba[target] = (sum[0] / weight_sum).round().clamp(0.0, 255.0) as u8;
+                rgba[target + 1] = (sum[1] / weight_sum).round().clamp(0.0, 255.0) as u8;
+                rgba[target + 2] = (sum[2] / weight_sum).round().clamp(0.0, 255.0) as u8;
+            }
+            rgba[target + 3] = 255;
+        }
+    }
+    Ok(PreviewImage {
+        width: out_w as u32,
+        height: out_h as u32,
+        rgba,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,5 +361,28 @@ mod tests {
         let output = render_jpeg_pixels(&geometry, &view, &jpeg).unwrap();
         let decoded = decode_upright_jpeg(&output, 1).unwrap();
         assert_eq!((decoded.width, decoded.height), (plan.width, plan.height));
+    }
+
+    #[test]
+    fn preview_downsample_caps_the_long_edge_and_keeps_alpha() {
+        let source = LinearImage::constant(64, 32, [0.2, 0.5, 0.8]);
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let preview = decode_preview_rgba(&jpeg, 1, 32).unwrap();
+        assert_eq!((preview.width, preview.height), (32, 16));
+        assert_eq!(preview.rgba.len(), 32 * 16 * 4);
+        for pixel in preview.rgba.chunks_exact(4) {
+            assert_eq!(pixel[3], 255);
+            assert!((pixel[0] as i32 - 117).abs() < 12);
+            assert!((pixel[1] as i32 - 188).abs() < 12);
+            assert!((pixel[2] as i32 - 231).abs() < 12);
+        }
+    }
+
+    #[test]
+    fn preview_never_upscales() {
+        let source = LinearImage::constant(64, 32, [0.2, 0.5, 0.8]);
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let preview = decode_preview_rgba(&jpeg, 1, 4096).unwrap();
+        assert_eq!((preview.width, preview.height), (64, 32));
     }
 }
