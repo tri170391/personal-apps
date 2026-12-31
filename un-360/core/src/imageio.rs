@@ -251,8 +251,9 @@ const LINEAR_TILE_BYTES: usize =
 const LINEAR_TILE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const PREFILTER_TILE_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MIN_PREFILTER_EDGE: usize = 4;
-const MAX_PREFILTER_LEVELS: usize = 2;
+const MAX_PREFILTER_LEVELS: usize = 3;
 const PREFILTER_BAND_ROWS: usize = 64;
+const PREFILTER_BAND_BYTES: usize = 16 * 1024 * 1024;
 
 fn area_weights(
     start: f64,
@@ -493,9 +494,17 @@ impl LinearTileCache {
             })
             .collect();
         let mut pixels = Vec::with_capacity(tile_width * tile_height);
+        let source_rows_by_memory = (PREFILTER_BAND_BYTES
+            / (region_width.max(1) * 3 * std::mem::size_of::<f32>()))
+            .max(1);
+        let max_band_rows = ((source_rows_by_memory as f64) / info.scale_y)
+            .floor()
+            .max(1.0) as usize;
         let mut row_base = 0;
         while row_base < tile_height {
-            let band_rows = (tile_height - row_base).min(PREFILTER_BAND_ROWS);
+            let band_rows = (tile_height - row_base)
+                .min(PREFILTER_BAND_ROWS)
+                .min(max_band_rows);
             let source_y0 = ((y0 + row_base) as f64 * info.scale_y).floor() as usize;
             let source_y1 = (((y0 + row_base + band_rows) as f64 * info.scale_y).ceil() as usize)
                 .min(self.height);
@@ -1472,9 +1481,10 @@ mod tests {
         let full = decoded.to_linear_srgb();
         let mut cache = LinearTileCache::new(decoded, None).unwrap();
         let levels = cache.prefilter_levels();
-        assert_eq!(levels.len(), 2);
+        assert_eq!(levels.len(), 3);
         assert_eq!((levels[0].width, levels[0].height), (65, 49));
         assert_eq!((levels[1].width, levels[1].height), (33, 25));
+        assert_eq!((levels[2].width, levels[2].height), (17, 13));
         for (level_index, level) in levels.iter().enumerate() {
             for level_y in 0..level.height {
                 for level_x in 0..level.width {
@@ -1501,7 +1511,7 @@ mod tests {
     }
 
     #[test]
-    fn wide_view_uses_prefilter_and_matches_two_level_reference() {
+    fn wide_view_uses_prefilter_and_matches_three_level_pyramid() {
         let width = 400usize;
         let height = 200usize;
         let mut rgb = Vec::with_capacity(width * height * 3);
@@ -1524,7 +1534,7 @@ mod tests {
         let mut levels = Vec::new();
         let mut level_width = width;
         let mut level_height = height;
-        for _ in 0..2 {
+        for _ in 0..3 {
             level_width = level_width.div_ceil(2);
             level_height = level_height.div_ceil(2);
             let scale_x = width as f64 / level_width as f64;
@@ -1543,7 +1553,7 @@ mod tests {
             }
             levels.push(level);
         }
-        assert_eq!(levels.len(), 2);
+        assert_eq!(levels.len(), 3);
         let mut reference = PyramidReferenceSource {
             base: full,
             levels,
@@ -1565,7 +1575,7 @@ mod tests {
         );
 
         let mut cache = LinearTileCache::new(decoded, None).unwrap();
-        assert_eq!(cache.prefilter_levels().len(), 2);
+        assert_eq!(cache.prefilter_levels().len(), 3);
         let actual = render_ewa_with_source_progress(
             &geometry,
             &view,
