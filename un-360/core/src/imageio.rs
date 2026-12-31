@@ -178,7 +178,44 @@ fn validate_output_dimensions(width: u32, height: u32) -> Result<(), ImageError>
 
 static NEXT_SOURCE_TEMP: AtomicU64 = AtomicU64::new(0);
 
+/// Remove source scratch files left by a process that died before the guard
+/// could drop them. Only matching files older than a day are touched, so an
+/// active export in the same directory is never disturbed.
+fn cleanup_stale_source_scratch(scratch_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(scratch_dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    let max_age = std::time::Duration::from_secs(24 * 60 * 60);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("un360-source-") || !name.ends_with(".rgb") {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let Ok(modified) = metadata.modified() else {
+            continue;
+        };
+        if now
+            .duration_since(modified)
+            .map(|age| age > max_age)
+            .unwrap_or(false)
+        {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 fn create_temp_rgb_file(scratch_dir: &Path) -> Result<TempRgbFile, String> {
+    cleanup_stale_source_scratch(scratch_dir);
     for _ in 0..32 {
         let id = NEXT_SOURCE_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = scratch_dir.join(format!("un360-source-{}-{id}.rgb", std::process::id()));
@@ -1709,6 +1746,30 @@ mod tests {
         let path = temp.path.clone();
         drop(temp);
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn stale_source_scratch_is_removed_but_fresh_or_unrelated_files_remain() {
+        let directory = scratch_test_dir("sweep");
+        let stale = directory.join("un360-source-0-1.rgb");
+        let fresh = directory.join("un360-source-0-2.rgb");
+        let unrelated = directory.join("keep.rgb");
+        for path in [&stale, &fresh, &unrelated] {
+            std::fs::write(path, b"x").unwrap();
+        }
+        let old = std::time::SystemTime::now()
+            - std::time::Duration::from_secs(48 * 60 * 60);
+        OpenOptions::new()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        cleanup_stale_source_scratch(&directory);
+        assert!(!stale.exists());
+        assert!(fresh.exists());
+        assert!(unrelated.exists());
         let _ = std::fs::remove_dir_all(&directory);
     }
 
