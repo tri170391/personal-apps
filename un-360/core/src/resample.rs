@@ -1,0 +1,407 @@
+//! EWA export resampler. The kernel is the ImageMagick-style EWA
+//! LanczosSharp: Jinc-windowed Jinc, three lobes, with the Robidoux
+//! blur 0.9891028367558475. The J1 approximation below follows
+//! ImageMagick's MagickCore/resize.c; see THIRD_PARTY_NOTICES before
+//! release.
+
+use std::f64::consts::{FRAC_1_SQRT_2, PI};
+
+use thiserror::Error;
+
+use crate::gpano::PanoGeometry;
+use crate::view::{OutputPlan, View};
+
+/// Blur in ImageMagick terms for the EWA LanczosSharp filter used here.
+pub const EWA_LANCZOS_SHARP_BLUR: f64 = 0.989_102_836_755_847_5;
+pub const JINC_FIRST_ZERO: f64 = 1.219_669_891_266_504_5;
+pub const JINC_THIRD_ZERO: f64 = 3.238_315_484_166_236_2;
+/// Effective support radius in kernel (output-pixel) units.
+pub const EWA_LANCZOS_SHARP_SUPPORT: f64 = JINC_THIRD_ZERO * EWA_LANCZOS_SHARP_BLUR;
+
+#[derive(Debug, Error, PartialEq)]
+pub enum ResampleError {
+    #[error("the view has no valid native output plan")]
+    NoOutputPlan,
+    #[error("source dimensions do not match the GPano crop")]
+    SourceSizeMismatch,
+    #[error("invalid source coordinate mapping: {0}")]
+    InvalidMapping(String),
+}
+
+/// Linear-light RGB image. Values are unclamped working-space values.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinearImage {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<[f32; 3]>,
+}
+
+impl LinearImage {
+    pub fn new(width: usize, height: usize) -> Self {
+        Self {
+            width,
+            height,
+            pixels: vec![[0.0; 3]; width * height],
+        }
+    }
+
+    pub fn constant(width: usize, height: usize, value: [f32; 3]) -> Self {
+        Self {
+            width,
+            height,
+            pixels: vec![value; width * height],
+        }
+    }
+
+    #[inline]
+    fn get(&self, x: usize, y: usize) -> [f32; 3] {
+        self.pixels[y * self.width + x]
+    }
+}
+
+/// Jinc(x) = J1(pi x) / x, with the removable singularity at zero.
+pub fn jinc(x: f64) -> f64 {
+    if x == 0.0 {
+        0.5 * PI
+    } else {
+        bessel_j1(PI * x) / x
+    }
+}
+
+/// Radial EWA LanczosSharp kernel. The argument is in output-pixel units;
+/// values at or beyond the support are zero.
+pub fn ewa_lanczos_sharp_weight(radius: f64) -> f64 {
+    if !radius.is_finite() || radius < 0.0 || radius >= EWA_LANCZOS_SHARP_SUPPORT {
+        return 0.0;
+    }
+    let x = radius / EWA_LANCZOS_SHARP_BLUR;
+    jinc(x) * jinc(x * (JINC_FIRST_ZERO / JINC_THIRD_ZERO))
+}
+
+/// Render the view at its highest native-par output size using EWA.
+///
+/// Taps outside the source crop are excluded and the remaining weights are
+/// renormalised. The current implementation reads a full linear source in
+/// memory; tiled export and the prefilter pyramid are follow-up work.
+pub fn render_ewa(
+    geometry: &PanoGeometry,
+    view: &View,
+    source: &LinearImage,
+) -> Result<LinearImage, ResampleError> {
+    let plan = geometry.plan_output(view).ok_or(ResampleError::NoOutputPlan)?;
+    let expected_width = geometry.crop_w.round() as usize;
+    let expected_height = geometry.crop_h.round() as usize;
+    if source.width != expected_width || source.height != expected_height {
+        return Err(ResampleError::SourceSizeMismatch);
+    }
+    let _ = (plan.width, plan.height, plan.focal_px);
+    let mut output = LinearImage::new(plan.width as usize, plan.height as usize);
+    let orientation = view.orientation.to_mat3();
+    let support = EWA_LANCZOS_SHARP_SUPPORT;
+
+    for output_y in 0..plan.height {
+        let y = plan.height as f64 / 2.0 - (output_y as f64 + 0.5);
+        for output_x in 0..plan.width {
+            let x = (output_x as f64 + 0.5) - plan.width as f64 / 2.0;
+            let mapping = map_output_pixel(geometry, view, &plan, orientation, x, y)
+                .ok_or_else(|| ResampleError::InvalidMapping(format!("at ({output_x}, {output_y})"))) ?;
+            let inverse_det = mapping.jacobian[0][0] * mapping.jacobian[1][1]
+                - mapping.jacobian[0][1] * mapping.jacobian[1][0];
+            if !inverse_det.is_finite() || inverse_det.abs() < 1e-18 {
+                return Err(ResampleError::InvalidMapping(format!(
+                    "singular Jacobian at ({output_x}, {output_y})"
+                )));
+            }
+            let inverse_det = 1.0 / inverse_det;
+            let j00 = mapping.jacobian[0][0];
+            let j01 = mapping.jacobian[0][1];
+            let j10 = mapping.jacobian[1][0];
+            let j11 = mapping.jacobian[1][1];
+            let extent_x = support * (j00 * j00 + j01 * j01).sqrt();
+            let extent_y = support * (j10 * j10 + j11 * j11).sqrt();
+            let min_source_x = (mapping.point.x - extent_x - 0.5).floor() as i64;
+            let max_source_x = (mapping.point.x + extent_x - 0.5).ceil() as i64;
+            let min_source_y = (mapping.point.y - extent_y - 0.5).floor() as i64;
+            let max_source_y = (mapping.point.y + extent_y - 0.5).ceil() as i64;
+
+            let mut sum = [0.0_f32; 3];
+            let mut weight_sum = 0.0_f32;
+            for source_y in min_source_y..=max_source_y {
+                if source_y < 0 || source_y >= source.height as i64 {
+                    continue;
+                }
+                let e_y = source_y as f64 + 0.5 - mapping.point.y;
+                for source_x in min_source_x..=max_source_x {
+                    if !geometry.wraps_longitude && (source_x < 0 || source_x >= source.width as i64) {
+                        continue;
+                    }
+                    let mut wrapped_x = source_x;
+                    if geometry.wraps_longitude {
+                        wrapped_x = source_x.rem_euclid(source.width as i64);
+                    }
+                    let e_x = source_x as f64 + 0.5 - mapping.point.x;
+                    let u_x = (j11 * e_x - j01 * e_y) * inverse_det;
+                    let u_y = (-j10 * e_x + j00 * e_y) * inverse_det;
+                    let radius = (u_x * u_x + u_y * u_y).sqrt();
+                    if radius >= support {
+                        continue;
+                    }
+                    let weight = ewa_lanczos_sharp_weight(radius) as f32;
+                    if weight == 0.0 {
+                        continue;
+                    }
+                    let sample = source.get(wrapped_x as usize, source_y as usize);
+                    sum[0] += sample[0] * weight;
+                    sum[1] += sample[1] * weight;
+                    sum[2] += sample[2] * weight;
+                    weight_sum += weight;
+                }
+            }
+
+            if weight_sum != 0.0 && weight_sum.is_finite() {
+                output.pixels[output_y as usize * output.width + output_x as usize] = [
+                    sum[0] / weight_sum,
+                    sum[1] / weight_sum,
+                    sum[2] / weight_sum,
+                ];
+            }
+        }
+    }
+
+    Ok(output)
+}
+
+struct PixelMapping {
+    point: crate::view::SourcePoint,
+    jacobian: [[f64; 2]; 2],
+}
+
+fn map_output_pixel(
+    geometry: &PanoGeometry,
+    view: &View,
+    plan: &OutputPlan,
+    orientation: [[f64; 3]; 3],
+    x: f64,
+    y: f64,
+) -> Option<PixelMapping> {
+    let focal = plan.focal_px;
+    let wx = orientation[0][0] * x + orientation[0][1] * y + orientation[0][2] * focal;
+    let wy = orientation[1][0] * x + orientation[1][1] * y + orientation[1][2] * focal;
+    let wz = orientation[2][0] * x + orientation[2][1] * y + orientation[2][2] * focal;
+    let length = (wx * wx + wy * wy + wz * wz).sqrt();
+    if !length.is_finite() || length == 0.0 {
+        return None;
+    }
+    let dx = wx / length;
+    let dy = wy / length;
+    let dz = wz / length;
+    let point = geometry.source_point_for_direction(crate::view::Vec3::new(dx, dy, dz))?;
+
+    let dw_dx = [orientation[0][0], orientation[1][0], orientation[2][0]];
+    let dw_dy = [orientation[0][1], orientation[1][1], orientation[2][1]];
+    let dot_dx = dx * dw_dx[0] + dy * dw_dx[1] + dz * dw_dx[2];
+    let dot_dy = dx * dw_dy[0] + dy * dw_dy[1] + dz * dw_dy[2];
+    let ddx_dx = (dw_dx[0] - dx * dot_dx) / length;
+    let ddy_dx = (dw_dx[1] - dy * dot_dx) / length;
+    let ddz_dx = (dw_dx[2] - dz * dot_dx) / length;
+    let ddx_dy = (dw_dy[0] - dx * dot_dy) / length;
+    let ddy_dy = (dw_dy[1] - dy * dot_dy) / length;
+    let ddz_dy = (dw_dy[2] - dz * dot_dy) / length;
+
+    let horizontal = dx * dx + dz * dz;
+    let vertical = 1.0 - dy * dy;
+    if horizontal < 1e-18 || vertical < 1e-18 {
+        return None;
+    }
+    let dlon_dx = (dz * ddx_dx - dx * ddz_dx) / horizontal;
+    let dlon_dy = (dz * ddx_dy - dx * ddz_dy) / horizontal;
+    let dlat_dx = ddy_dx / vertical.sqrt();
+    let dlat_dy = ddy_dy / vertical.sqrt();
+    let pixels_per_radian_x = geometry.full_w / (2.0 * PI);
+    let pixels_per_radian_y = geometry.full_h / PI;
+    let jacobian = [
+        [
+            pixels_per_radian_x * dlon_dx,
+            pixels_per_radian_x * dlon_dy,
+        ],
+        [
+            -pixels_per_radian_y * dlat_dx,
+            -pixels_per_radian_y * dlat_dy,
+        ],
+    ];
+    if jacobian
+        .iter()
+        .flatten()
+        .any(|value| !value.is_finite())
+    {
+        return None;
+    }
+    Some(PixelMapping { point, jacobian })
+}
+
+// --- Bessel J1, following the rational approximations used by ImageMagick. ---
+
+const P_ONE_SMALL: [f64; 9] = [
+    0.581199354001606143928050809e21,
+    -0.6672106568924916298020941484e20,
+    0.2316433580634002297931815435e19,
+    -0.3588817569910106050743641413e17,
+    0.2908795263834775409737601689e15,
+    -0.1322983480332126453125473247e13,
+    0.3413234182301700539091292655e10,
+    -0.4695753530642995859767162166e7,
+    0.270112271089232341485679099e4,
+];
+const Q_ONE_SMALL: [f64; 9] = [
+    0.11623987080032122878585294e22,
+    0.1185770712190320999837113348e20,
+    0.6092061398917521746105196863e17,
+    0.2081661221307607351240184229e15,
+    0.5243710262167649715406728642e12,
+    0.1013863514358673989967045588e10,
+    0.1501793594998585505921097578e7,
+    0.1606931573481487801970916749e4,
+    1.0e1,
+];
+const P_ONE_LARGE: [f64; 6] = [
+    0.352246649133679798341724373e5,
+    0.62758845247161281269005675e5,
+    0.313539631109159574238669888e5,
+    0.49854832060594338434500455e4,
+    0.2111529182853962382105718e3,
+    0.12571716929145341558495e1,
+];
+const Q_ONE_LARGE: [f64; 6] = [
+    0.352246649133679798068390431e5,
+    0.626943469593560511888833731e5,
+    0.312404063819041039923015703e5,
+    0.4930396490181088979386097e4,
+    0.2030775189134759322293574e3,
+    1.0e1,
+];
+const Q_ZERO_LARGE: [f64; 6] = [
+    0.3511751914303552822533318e3,
+    0.7210391804904475039280863e3,
+    0.4259873011654442389886993e3,
+    0.831898957673850827325226e2,
+    0.45681716295512267064405e1,
+    0.3532840052740123642735e-1,
+];
+const Q_ZERO_LARGE_DEN: [f64; 6] = [
+    0.74917374171809127714519505e4,
+    0.154141773392650970499848051e5,
+    0.91522317015169922705904727e4,
+    0.18111867005523513506724158e4,
+    0.1038187585462133728776636e3,
+    1.0e1,
+];
+
+fn bessel_j1(x: f64) -> f64 {
+    if x == 0.0 {
+        return 0.0;
+    }
+    let negative = x < 0.0;
+    let x = x.abs();
+    let result = if x < 8.0 {
+        let mut p = P_ONE_SMALL[8];
+        let mut q = Q_ONE_SMALL[8];
+        for index in (0..8).rev() {
+            p = p * x * x + P_ONE_SMALL[index];
+            q = q * x * x + Q_ONE_SMALL[index];
+        }
+        x * p / q
+    } else {
+        let inv_x = 8.0 / x;
+        let mut p = P_ONE_LARGE[5];
+        let mut q = Q_ONE_LARGE[5];
+        let mut r = Q_ZERO_LARGE[5];
+        let mut s = Q_ZERO_LARGE_DEN[5];
+        for index in (0..5).rev() {
+            p = p * inv_x * inv_x + P_ONE_LARGE[index];
+            q = q * inv_x * inv_x + Q_ONE_LARGE[index];
+            r = r * inv_x * inv_x + Q_ZERO_LARGE[index];
+            s = s * inv_x * inv_x + Q_ZERO_LARGE_DEN[index];
+        }
+        let factor = (2.0 / (PI * x)).sqrt();
+        factor
+            * (p / q * (x.sin() - x.cos()) * FRAC_1_SQRT_2
+                - inv_x * r / s * (-(x.sin() + x.cos()) * FRAC_1_SQRT_2))
+    };
+    if negative {
+        -result
+    } else {
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpano::{PanoGeometry, Pose, ValidationState};
+    use crate::view::Aspect;
+
+    fn full_geometry() -> PanoGeometry {
+        PanoGeometry {
+            full_w: 800.0,
+            full_h: 400.0,
+            crop_w: 800.0,
+            crop_h: 400.0,
+            left: 0.0,
+            top: 0.0,
+            source_w: 800,
+            source_h: 400,
+            wraps_longitude: true,
+            exif_orientation: 1,
+            pose: Pose::default(),
+            use_panorama_viewer: Some(true),
+            warnings: Vec::new(),
+            state: ValidationState::Ok,
+        }
+    }
+
+    fn approx(left: f64, right: f64, tolerance: f64) {
+        assert!(
+            (left - right).abs() <= tolerance,
+            "{left} vs {right} (tolerance {tolerance})"
+        );
+    }
+
+    #[test]
+    fn jinc_has_the_expected_value_at_zero() {
+        approx(jinc(0.0), 0.5 * PI, 1e-15);
+        approx(jinc(JINC_FIRST_ZERO), 0.0, 1e-6);
+    }
+
+    #[test]
+    fn kernel_support_is_blurred_third_jinc_zero() {
+        approx(EWA_LANCZOS_SHARP_SUPPORT, 3.203_027_031_699_21, 1e-9);
+        approx(ewa_lanczos_sharp_weight(0.0), (0.5 * PI) * (0.5 * PI), 1e-12);
+        approx(ewa_lanczos_sharp_weight(EWA_LANCZOS_SHARP_SUPPORT), 0.0, 1e-6);
+        assert!(ewa_lanczos_sharp_weight(EWA_LANCZOS_SHARP_SUPPORT + 1e-9) == 0.0);
+    }
+
+    #[test]
+    fn constant_source_produces_constant_output() {
+        let geometry = full_geometry();
+        let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+        let source = LinearImage::constant(800, 400, [0.2, 0.5, 0.7]);
+        let output = render_ewa(&geometry, &view, &source).expect("render");
+        assert!(output.width > 0 && output.height > 0);
+        for pixel in &output.pixels {
+            approx(pixel[0] as f64, 0.2, 1e-5);
+            approx(pixel[1] as f64, 0.5, 1e-5);
+            approx(pixel[2] as f64, 0.7, 1e-5);
+        }
+    }
+
+    #[test]
+    fn source_size_must_match_the_crop() {
+        let geometry = full_geometry();
+        let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+        let source = LinearImage::constant(400, 200, [0.0, 0.0, 0.0]);
+        assert_eq!(
+            render_ewa(&geometry, &view, &source),
+            Err(ResampleError::SourceSizeMismatch)
+        );
+    }
+}

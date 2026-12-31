@@ -6,10 +6,16 @@
 
 pub mod gpano;
 pub mod jpeg;
+pub mod resample;
 pub mod view;
 
 pub use gpano::{GeometryError, PanoGeometry, Pose, SourceError, ValidationState};
 pub use jpeg::{probe_jpeg, JpegError, JpegProbe};
+pub use resample::{
+    ewa_lanczos_sharp_weight, jinc, render_ewa, EWA_LANCZOS_SHARP_BLUR,
+    EWA_LANCZOS_SHARP_SUPPORT, JINC_FIRST_ZERO, JINC_THIRD_ZERO, LinearImage,
+    ResampleError,
+};
 pub use view::{
     focal_35mm_equiv_from_hfov, hfov_from_35mm_equiv, Aspect, OutputPlan, Quat, SourcePoint,
     Vec3, View, FULL_FRAME_DIAGONAL_MM,

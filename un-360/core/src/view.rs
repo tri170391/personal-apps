@@ -196,7 +196,7 @@ impl Quat {
         }
     }
 
-    fn to_mat3(self) -> [[f64; 3]; 3] {
+    pub fn to_mat3(self) -> [[f64; 3]; 3] {
         let (w, x, y, z) = (self.w, self.x, self.y, self.z);
         [
             [
