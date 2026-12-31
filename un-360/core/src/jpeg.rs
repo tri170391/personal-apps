@@ -4,11 +4,13 @@ const SOI: u8 = 0xD8;
 const SOS: u8 = 0xDA;
 const EOI: u8 = 0xD9;
 const APP1: u8 = 0xE1;
+const APP2: u8 = 0xE2;
 const SOF0: u8 = 0xC0;
 const SOF2: u8 = 0xC2;
 
 const XMP_APP1_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 const EXIF_APP1_HEADER: &[u8] = b"Exif\0\0";
+const ICC_APP2_HEADER: &[u8] = b"ICC_PROFILE\0";
 
 /// Errors while reading the JPEG container. All of these reject the source.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -35,6 +37,7 @@ pub struct JpegProbe {
     pub progressive: bool,
     pub exif_orientation: Option<u16>,
     pub xmp: Option<String>,
+    pub icc_profile: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -62,6 +65,8 @@ pub fn probe_jpeg(bytes: &[u8]) -> Result<JpegProbe, JpegError> {
     let mut sof: Option<SofInfo> = None;
     let mut exif_orientation: Option<u16> = None;
     let mut xmp: Option<String> = None;
+    let mut icc_chunks: Vec<Option<Vec<u8>>> = Vec::new();
+    let mut icc_chunk_count: Option<usize> = None;
 
     while pos < bytes.len() {
         if bytes[pos] != 0xFF {
@@ -114,6 +119,32 @@ pub fn probe_jpeg(bytes: &[u8]) -> Result<JpegProbe, JpegError> {
                     exif_orientation = parse_exif_orientation(payload);
                 }
             }
+            APP2 => {
+                if let Some(icc_payload) = payload.strip_prefix(ICC_APP2_HEADER) {
+                    if icc_payload.len() < 2 {
+                        return Err(JpegError::Malformed("short ICC profile chunk".into()));
+                    }
+                    let sequence = icc_payload[0] as usize;
+                    let count = icc_payload[1] as usize;
+                    if count == 0 || sequence == 0 || sequence > count {
+                        return Err(JpegError::Malformed("invalid ICC profile chunk indices".into()));
+                    }
+                    match icc_chunk_count {
+                        Some(existing) if existing != count => {
+                            return Err(JpegError::Malformed("inconsistent ICC profile chunk count".into()));
+                        }
+                        None => {
+                            icc_chunk_count = Some(count);
+                            icc_chunks.resize(count, None);
+                        }
+                        _ => {}
+                    }
+                    if icc_chunks[sequence - 1].is_some() {
+                        return Err(JpegError::Malformed("duplicate ICC profile chunk".into()));
+                    }
+                    icc_chunks[sequence - 1] = Some(icc_payload[2..].to_vec());
+                }
+            }
             SOF0 | SOF2 => {
                 if sof.is_none() {
                     sof = Some(parse_sof(marker, payload)?);
@@ -137,6 +168,18 @@ pub fn probe_jpeg(bytes: &[u8]) -> Result<JpegProbe, JpegError> {
     } else {
         (sof.width, sof.height)
     };
+    let icc_profile = if icc_chunks.is_empty() {
+        None
+    } else {
+        let mut profile = Vec::new();
+        for (index, chunk) in icc_chunks.into_iter().enumerate() {
+            let chunk = chunk.ok_or_else(|| {
+                JpegError::Malformed(format!("missing ICC profile chunk {}", index + 1))
+            })?;
+            profile.extend_from_slice(&chunk);
+        }
+        Some(profile)
+    };
 
     Ok(JpegProbe {
         width: sof.width,
@@ -148,6 +191,7 @@ pub fn probe_jpeg(bytes: &[u8]) -> Result<JpegProbe, JpegError> {
         progressive: sof.progressive,
         exif_orientation,
         xmp,
+        icc_profile,
     })
 }
 

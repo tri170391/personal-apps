@@ -3,7 +3,9 @@
 
 use thiserror::Error;
 
+use crate::colour::{rgb8_to_linear_srgb, rgb8_to_srgb8, srgb_profile_icc, ColourError};
 use crate::gpano::PanoGeometry;
+use crate::jpeg::{probe_jpeg, JpegError};
 use crate::resample::{render_ewa, ResampleError};
 use crate::view::View;
 use crate::LinearImage;
@@ -31,6 +33,10 @@ pub enum ImageError {
     InvalidPreviewMaxEdge,
     #[error(transparent)]
     Resample(#[from] ResampleError),
+    #[error(transparent)]
+    Jpeg(#[from] JpegError),
+    #[error(transparent)]
+    Colour(#[from] ColourError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +130,32 @@ impl DecodedImage {
         }
         image
     }
+
+    /// Colour-managed conversion from the source's RGB encoding to linear
+    /// sRGB. A missing ICC profile is the documented sRGB fallback; a present
+    /// but unusable profile is an error, not a silent fallback.
+    pub fn to_linear_srgb_managed(
+        &self,
+        icc: Option<&[u8]>,
+    ) -> Result<LinearImage, ImageError> {
+        if icc.is_none() {
+            return Ok(self.to_linear_srgb());
+        }
+        let mut image = LinearImage::new(self.width as usize, self.height as usize);
+        image.pixels = rgb8_to_linear_srgb(&self.rgb, icc)?;
+        Ok(image)
+    }
+
+    /// Colour-managed sRGB8 copy for display and metadata-unaware preview
+    /// paths. Export must still use the linear working-space path.
+    fn to_srgb8_managed(&self, icc: Option<&[u8]>) -> Result<DecodedImage, ImageError> {
+        let rgb = rgb8_to_srgb8(&self.rgb, icc)?;
+        Ok(DecodedImage {
+            width: self.width,
+            height: self.height,
+            rgb,
+        })
+    }
 }
 
 fn srgb_lut() -> [f32; 256] {
@@ -164,6 +196,10 @@ pub fn encode_jpeg_v1(image: &LinearImage) -> Result<Vec<u8>, ImageError> {
     let mut encoder = jpeg_encoder::Encoder::new(&mut output, 95);
     encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
     encoder.set_optimized_huffman_tables(true);
+    let output_profile = srgb_profile_icc()?;
+    encoder
+        .add_icc_profile(&output_profile)
+        .map_err(|error| ImageError::Encode(error.to_string()))?;
     encoder
         .encode(
             &rgb,
@@ -183,6 +219,7 @@ pub fn render_jpeg_pixels(
     view: &View,
     source_jpeg: &[u8],
 ) -> Result<Vec<u8>, ImageError> {
+    let icc = probe_jpeg(source_jpeg)?.icc_profile;
     let decoded = decode_upright_jpeg(source_jpeg, geometry.exif_orientation)?;
     if decoded.width != geometry.source_w || decoded.height != geometry.source_h {
         return Err(ImageError::DimensionMismatch {
@@ -192,7 +229,7 @@ pub fn render_jpeg_pixels(
             expected_h: geometry.source_h,
         });
     }
-    let linear = decoded.to_linear_srgb();
+    let linear = decoded.to_linear_srgb_managed(icc.as_deref())?;
     let output = render_ewa(geometry, view, &linear)?;
     encode_jpeg_v1(&output)
 }
@@ -217,7 +254,9 @@ pub fn decode_preview_rgba(
     if max_edge == 0 {
         return Err(ImageError::InvalidPreviewMaxEdge);
     }
+    let icc = probe_jpeg(bytes)?.icc_profile;
     let source = decode_upright_jpeg(bytes, orientation)?;
+    let source = source.to_srgb8_managed(icc.as_deref())?;
     let source_w = source.width as usize;
     let source_h = source.height as usize;
     let long_edge = source_w.max(source_h);

@@ -5,12 +5,16 @@
 //! no UI dependencies and can be compiled for Android arm64.
 
 pub mod gpano;
+pub mod colour;
 pub mod imageio;
 pub mod jpeg;
 pub mod resample;
 pub mod view;
 
 pub use gpano::{GeometryError, PanoGeometry, Pose, SourceError, ValidationState};
+pub use colour::{
+    rgb8_to_linear_srgb, rgb8_to_srgb8, srgb_profile_icc, ColourError,
+};
 pub use jpeg::{probe_jpeg, JpegError, JpegProbe};
 pub use imageio::{
     decode_preview_rgba, decode_upright_jpeg, encode_jpeg_v1, render_jpeg_pixels,
