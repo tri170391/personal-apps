@@ -1,0 +1,43 @@
+name: Un-360 bootstrap Flutter scaffold
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scaffold:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install flutter_rust_bridge_codegen
+        run: cargo install flutter_rust_bridge_codegen --locked
+
+      - name: Show create help
+        run: flutter_rust_bridge_codegen create --help
+
+      - name: Create Flutter/Rust scaffold
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/un360scaffold
+          mkdir -p /tmp/un360scaffold
+          cd /tmp/un360scaffold
+          flutter_rust_bridge_codegen create --rust-crate-name un360_bridge --rust-crate-dir rust un360app
+          find un360app -maxdepth 3 -type f | sort | head -n 100
+
+      - name: Upload scaffold
+        uses: actions/upload-artifact@v4
+        with:
+          name: un360-flutter-scaffold
+          path: /tmp/un360scaffold/un360app
+          if-no-files-found: error
