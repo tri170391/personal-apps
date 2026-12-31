@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/editor.dart';
 import 'api/preview.dart';
 import 'api/simple.dart';
 import 'api/source.dart';
@@ -71,7 +72,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 687993441;
+  int get rustContentHash => -631266073;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -83,6 +84,66 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  bool crateApiEditorEditorClose({required int sessionId});
+
+  bool crateApiEditorEditorExportCancel({required int jobId});
+
+  bool crateApiEditorEditorExportCleanup({required int jobId});
+
+  ExportStartResult crateApiEditorEditorExportStart({
+    required int sessionId,
+    required String outputPath,
+  });
+
+  ExportStatusResult crateApiEditorEditorExportStatus({required int jobId});
+
+  FootprintResult crateApiEditorEditorFootprint({
+    required int sessionId,
+    required int samplesPerEdge,
+  });
+
+  Future<EditorOpenResult> crateApiEditorEditorOpen({
+    required String path,
+    required String aspect,
+  });
+
+  EditorStateResult crateApiEditorEditorPan({
+    required int sessionId,
+    required double dx,
+    required double dy,
+    required double viewportW,
+    required double viewportH,
+  });
+
+  EditorStateResult crateApiEditorEditorReset({required int sessionId});
+
+  EditorStateResult crateApiEditorEditorSetFocal({
+    required int sessionId,
+    required double focal35Mm,
+  });
+
+  EditorStateResult crateApiEditorEditorSetHorizon({
+    required int sessionId,
+    required double correctionDeg,
+  });
+
+  EditorStateResult crateApiEditorEditorSetView({
+    required int sessionId,
+    required double yawDeg,
+    required double pitchDeg,
+    required double horizonCorrectionDeg,
+    required double focal35Mm,
+  });
+
+  EditorStateResult crateApiEditorEditorState({required int sessionId});
+
+  String crateApiEditorEditorSuggestedFilename({required int sessionId});
+
+  EditorStateResult crateApiEditorEditorZoom({
+    required int sessionId,
+    required double factor,
+  });
+
   String crateApiSimpleGreet({required String name});
 
   Future<void> crateApiSimpleInitApp();
@@ -104,13 +165,452 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  bool crateApiEditorEditorClose({required int sessionId}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(sessionId, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorCloseConstMeta,
+        argValues: [sessionId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorCloseConstMeta =>
+      const TaskConstMeta(debugName: "editor_close", argNames: ["sessionId"]);
+
+  @override
+  bool crateApiEditorEditorExportCancel({required int jobId}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(jobId, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 2)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorExportCancelConstMeta,
+        argValues: [jobId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorExportCancelConstMeta =>
+      const TaskConstMeta(
+        debugName: "editor_export_cancel",
+        argNames: ["jobId"],
+      );
+
+  @override
+  bool crateApiEditorEditorExportCleanup({required int jobId}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(jobId, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorExportCleanupConstMeta,
+        argValues: [jobId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorExportCleanupConstMeta =>
+      const TaskConstMeta(
+        debugName: "editor_export_cleanup",
+        argNames: ["jobId"],
+      );
+
+  @override
+  ExportStartResult crateApiEditorEditorExportStart({
+    required int sessionId,
+    required String outputPath,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(sessionId, serializer);
+          sse_encode_String(outputPath, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_export_start_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorExportStartConstMeta,
+        argValues: [sessionId, outputPath],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorExportStartConstMeta =>
+      const TaskConstMeta(
+        debugName: "editor_export_start",
+        argNames: ["sessionId", "outputPath"],
+      );
+
+  @override
+  ExportStatusResult crateApiEditorEditorExportStatus({required int jobId}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(jobId, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_export_status_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorExportStatusConstMeta,
+        argValues: [jobId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorExportStatusConstMeta =>
+      const TaskConstMeta(
+        debugName: "editor_export_status",
+        argNames: ["jobId"],
+      );
+
+  @override
+  FootprintResult crateApiEditorEditorFootprint({
+    required int sessionId,
+    required int samplesPerEdge,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(sessionId, serializer);
+          sse_encode_u_32(samplesPerEdge, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_footprint_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorFootprintConstMeta,
+        argValues: [sessionId, samplesPerEdge],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorFootprintConstMeta =>
+      const TaskConstMeta(
+        debugName: "editor_footprint",
+        argNames: ["sessionId", "samplesPerEdge"],
+      );
+
+  @override
+  Future<EditorOpenResult> crateApiEditorEditorOpen({
+    required String path,
+    required String aspect,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          sse_encode_String(aspect, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_editor_open_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorOpenConstMeta,
+        argValues: [path, aspect],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorOpenConstMeta => const TaskConstMeta(
+    debugName: "editor_open",
+    argNames: ["path", "aspect"],
+  );
+
+  @override
+  EditorStateResult crateApiEditorEditorPan({
+    required int sessionId,
+    required double dx,
+    required double dy,
+    required double viewportW,
+    required double viewportH,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(sessionId, serializer);
+          sse_encode_f_64(dx, serializer);
+          sse_encode_f_64(dy, serializer);
+          sse_encode_f_64(viewportW, serializer);
+          sse_encode_f_64(viewportH, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_editor_state_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorPanConstMeta,
+        argValues: [sessionId, dx, dy, viewportW, viewportH],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorPanConstMeta => const TaskConstMeta(
+    debugName: "editor_pan",
+    argNames: ["sessionId", "dx", "dy", "viewportW", "viewportH"],
+  );
+
+  @override
+  EditorStateResult crateApiEditorEditorReset({required int sessionId}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(sessionId, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_editor_state_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorResetConstMeta,
+        argValues: [sessionId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorResetConstMeta =>
+      const TaskConstMeta(debugName: "editor_reset", argNames: ["sessionId"]);
+
+  @override
+  EditorStateResult crateApiEditorEditorSetFocal({
+    required int sessionId,
+    required double focal35Mm,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(sessionId, serializer);
+          sse_encode_f_64(focal35Mm, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_editor_state_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorSetFocalConstMeta,
+        argValues: [sessionId, focal35Mm],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorSetFocalConstMeta =>
+      const TaskConstMeta(
+        debugName: "editor_set_focal",
+        argNames: ["sessionId", "focal35Mm"],
+      );
+
+  @override
+  EditorStateResult crateApiEditorEditorSetHorizon({
+    required int sessionId,
+    required double correctionDeg,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(sessionId, serializer);
+          sse_encode_f_64(correctionDeg, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_editor_state_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorSetHorizonConstMeta,
+        argValues: [sessionId, correctionDeg],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorSetHorizonConstMeta =>
+      const TaskConstMeta(
+        debugName: "editor_set_horizon",
+        argNames: ["sessionId", "correctionDeg"],
+      );
+
+  @override
+  EditorStateResult crateApiEditorEditorSetView({
+    required int sessionId,
+    required double yawDeg,
+    required double pitchDeg,
+    required double horizonCorrectionDeg,
+    required double focal35Mm,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(sessionId, serializer);
+          sse_encode_f_64(yawDeg, serializer);
+          sse_encode_f_64(pitchDeg, serializer);
+          sse_encode_f_64(horizonCorrectionDeg, serializer);
+          sse_encode_f_64(focal35Mm, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_editor_state_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorSetViewConstMeta,
+        argValues: [
+          sessionId,
+          yawDeg,
+          pitchDeg,
+          horizonCorrectionDeg,
+          focal35Mm,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorSetViewConstMeta =>
+      const TaskConstMeta(
+        debugName: "editor_set_view",
+        argNames: [
+          "sessionId",
+          "yawDeg",
+          "pitchDeg",
+          "horizonCorrectionDeg",
+          "focal35Mm",
+        ],
+      );
+
+  @override
+  EditorStateResult crateApiEditorEditorState({required int sessionId}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(sessionId, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_editor_state_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorStateConstMeta,
+        argValues: [sessionId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorStateConstMeta =>
+      const TaskConstMeta(debugName: "editor_state", argNames: ["sessionId"]);
+
+  @override
+  String crateApiEditorEditorSuggestedFilename({required int sessionId}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(sessionId, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorSuggestedFilenameConstMeta,
+        argValues: [sessionId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorSuggestedFilenameConstMeta =>
+      const TaskConstMeta(
+        debugName: "editor_suggested_filename",
+        argNames: ["sessionId"],
+      );
+
+  @override
+  EditorStateResult crateApiEditorEditorZoom({
+    required int sessionId,
+    required double factor,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(sessionId, serializer);
+          sse_encode_f_64(factor, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_editor_state_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEditorEditorZoomConstMeta,
+        argValues: [sessionId, factor],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorEditorZoomConstMeta => const TaskConstMeta(
+    debugName: "editor_zoom",
+    argNames: ["sessionId", "factor"],
+  );
+
+  @override
   String crateApiSimpleGreet({required String name}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -135,7 +635,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 17,
             port: port_,
           );
         },
@@ -167,7 +667,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 18,
             port: port_,
           );
         },
@@ -197,7 +697,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 19,
             port: port_,
           );
         },
@@ -228,6 +728,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  EditorState dco_decode_box_autoadd_editor_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_editor_state(raw);
+  }
+
+  @protected
+  ExportStatus dco_decode_box_autoadd_export_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_export_status(raw);
+  }
+
+  @protected
   double dco_decode_box_autoadd_f_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as double;
@@ -240,15 +752,157 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  EditorOpenResult dco_decode_editor_open_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return EditorOpenResult(
+      sessionId: dco_decode_opt_box_autoadd_u_32(arr[0]),
+      state: dco_decode_opt_box_autoadd_editor_state(arr[1]),
+      error: dco_decode_opt_String(arr[2]),
+    );
+  }
+
+  @protected
+  EditorState dco_decode_editor_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 22)
+      throw Exception('unexpected arr length: expect 22 but see ${arr.length}');
+    return EditorState(
+      sessionId: dco_decode_u_32(arr[0]),
+      aspect: dco_decode_String(arr[1]),
+      aspectRatio: dco_decode_f_64(arr[2]),
+      yawDeg: dco_decode_f_64(arr[3]),
+      pitchDeg: dco_decode_f_64(arr[4]),
+      horizonBarDeg: dco_decode_f_64(arr[5]),
+      hfovDeg: dco_decode_f_64(arr[6]),
+      vfovDeg: dco_decode_f_64(arr[7]),
+      focal35Mm: dco_decode_f_64(arr[8]),
+      focalPx: dco_decode_f_64(arr[9]),
+      outputW: dco_decode_u_32(arr[10]),
+      outputH: dco_decode_u_32(arr[11]),
+      canExport: dco_decode_bool(arr[12]),
+      quatW: dco_decode_f_64(arr[13]),
+      quatX: dco_decode_f_64(arr[14]),
+      quatY: dco_decode_f_64(arr[15]),
+      quatZ: dco_decode_f_64(arr[16]),
+      minHfovDeg: dco_decode_f_64(arr[17]),
+      maxHfovDeg: dco_decode_f_64(arr[18]),
+      minFocal35Mm: dco_decode_f_64(arr[19]),
+      maxFocal35Mm: dco_decode_f_64(arr[20]),
+      defaultFocal35Mm: dco_decode_f_64(arr[21]),
+    );
+  }
+
+  @protected
+  EditorStateResult dco_decode_editor_state_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return EditorStateResult(
+      state: dco_decode_opt_box_autoadd_editor_state(arr[0]),
+      error: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
+  ExportStartResult dco_decode_export_start_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ExportStartResult(
+      jobId: dco_decode_opt_box_autoadd_u_32(arr[0]),
+      error: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
+  ExportStatus dco_decode_export_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    return ExportStatus(
+      jobId: dco_decode_u_32(arr[0]),
+      phase: dco_decode_String(arr[1]),
+      progress: dco_decode_f_64(arr[2]),
+      done: dco_decode_bool(arr[3]),
+      cancelled: dco_decode_bool(arr[4]),
+      error: dco_decode_opt_String(arr[5]),
+      outputPath: dco_decode_opt_String(arr[6]),
+      width: dco_decode_u_32(arr[7]),
+      height: dco_decode_u_32(arr[8]),
+      byteLen: dco_decode_u_32(arr[9]),
+      suggestedName: dco_decode_String(arr[10]),
+    );
+  }
+
+  @protected
+  ExportStatusResult dco_decode_export_status_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ExportStatusResult(
+      status: dco_decode_opt_box_autoadd_export_status(arr[0]),
+      error: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
   double dco_decode_f_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as double;
   }
 
   @protected
+  FootprintPoint dco_decode_footprint_point(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return FootprintPoint(
+      x: dco_decode_f_64(arr[0]),
+      y: dco_decode_f_64(arr[1]),
+    );
+  }
+
+  @protected
+  FootprintResult dco_decode_footprint_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return FootprintResult(
+      points: dco_decode_list_footprint_point(arr[0]),
+      cropW: dco_decode_f_64(arr[1]),
+      cropH: dco_decode_f_64(arr[2]),
+      fullW: dco_decode_f_64(arr[3]),
+      wrapsLongitude: dco_decode_bool(arr[4]),
+      error: dco_decode_opt_String(arr[5]),
+    );
+  }
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<FootprintPoint> dco_decode_list_footprint_point(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_footprint_point).toList();
   }
 
   @protected
@@ -264,6 +918,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  EditorState? dco_decode_opt_box_autoadd_editor_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_editor_state(raw);
+  }
+
+  @protected
+  ExportStatus? dco_decode_opt_box_autoadd_export_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_export_status(raw);
+  }
+
+  @protected
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_f_64(raw);
@@ -273,6 +939,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SourceSummary? dco_decode_opt_box_autoadd_source_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_source_summary(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
   }
 
   @protected
@@ -364,6 +1036,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  EditorState sse_decode_box_autoadd_editor_state(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_editor_state(deserializer));
+  }
+
+  @protected
+  ExportStatus sse_decode_box_autoadd_export_status(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_export_status(deserializer));
+  }
+
+  @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_f_64(deserializer));
@@ -378,9 +1066,165 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_32(deserializer));
+  }
+
+  @protected
+  EditorOpenResult sse_decode_editor_open_result(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_sessionId = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_state = sse_decode_opt_box_autoadd_editor_state(deserializer);
+    var var_error = sse_decode_opt_String(deserializer);
+    return EditorOpenResult(
+      sessionId: var_sessionId,
+      state: var_state,
+      error: var_error,
+    );
+  }
+
+  @protected
+  EditorState sse_decode_editor_state(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_sessionId = sse_decode_u_32(deserializer);
+    var var_aspect = sse_decode_String(deserializer);
+    var var_aspectRatio = sse_decode_f_64(deserializer);
+    var var_yawDeg = sse_decode_f_64(deserializer);
+    var var_pitchDeg = sse_decode_f_64(deserializer);
+    var var_horizonBarDeg = sse_decode_f_64(deserializer);
+    var var_hfovDeg = sse_decode_f_64(deserializer);
+    var var_vfovDeg = sse_decode_f_64(deserializer);
+    var var_focal35Mm = sse_decode_f_64(deserializer);
+    var var_focalPx = sse_decode_f_64(deserializer);
+    var var_outputW = sse_decode_u_32(deserializer);
+    var var_outputH = sse_decode_u_32(deserializer);
+    var var_canExport = sse_decode_bool(deserializer);
+    var var_quatW = sse_decode_f_64(deserializer);
+    var var_quatX = sse_decode_f_64(deserializer);
+    var var_quatY = sse_decode_f_64(deserializer);
+    var var_quatZ = sse_decode_f_64(deserializer);
+    var var_minHfovDeg = sse_decode_f_64(deserializer);
+    var var_maxHfovDeg = sse_decode_f_64(deserializer);
+    var var_minFocal35Mm = sse_decode_f_64(deserializer);
+    var var_maxFocal35Mm = sse_decode_f_64(deserializer);
+    var var_defaultFocal35Mm = sse_decode_f_64(deserializer);
+    return EditorState(
+      sessionId: var_sessionId,
+      aspect: var_aspect,
+      aspectRatio: var_aspectRatio,
+      yawDeg: var_yawDeg,
+      pitchDeg: var_pitchDeg,
+      horizonBarDeg: var_horizonBarDeg,
+      hfovDeg: var_hfovDeg,
+      vfovDeg: var_vfovDeg,
+      focal35Mm: var_focal35Mm,
+      focalPx: var_focalPx,
+      outputW: var_outputW,
+      outputH: var_outputH,
+      canExport: var_canExport,
+      quatW: var_quatW,
+      quatX: var_quatX,
+      quatY: var_quatY,
+      quatZ: var_quatZ,
+      minHfovDeg: var_minHfovDeg,
+      maxHfovDeg: var_maxHfovDeg,
+      minFocal35Mm: var_minFocal35Mm,
+      maxFocal35Mm: var_maxFocal35Mm,
+      defaultFocal35Mm: var_defaultFocal35Mm,
+    );
+  }
+
+  @protected
+  EditorStateResult sse_decode_editor_state_result(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_state = sse_decode_opt_box_autoadd_editor_state(deserializer);
+    var var_error = sse_decode_opt_String(deserializer);
+    return EditorStateResult(state: var_state, error: var_error);
+  }
+
+  @protected
+  ExportStartResult sse_decode_export_start_result(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_jobId = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_error = sse_decode_opt_String(deserializer);
+    return ExportStartResult(jobId: var_jobId, error: var_error);
+  }
+
+  @protected
+  ExportStatus sse_decode_export_status(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_jobId = sse_decode_u_32(deserializer);
+    var var_phase = sse_decode_String(deserializer);
+    var var_progress = sse_decode_f_64(deserializer);
+    var var_done = sse_decode_bool(deserializer);
+    var var_cancelled = sse_decode_bool(deserializer);
+    var var_error = sse_decode_opt_String(deserializer);
+    var var_outputPath = sse_decode_opt_String(deserializer);
+    var var_width = sse_decode_u_32(deserializer);
+    var var_height = sse_decode_u_32(deserializer);
+    var var_byteLen = sse_decode_u_32(deserializer);
+    var var_suggestedName = sse_decode_String(deserializer);
+    return ExportStatus(
+      jobId: var_jobId,
+      phase: var_phase,
+      progress: var_progress,
+      done: var_done,
+      cancelled: var_cancelled,
+      error: var_error,
+      outputPath: var_outputPath,
+      width: var_width,
+      height: var_height,
+      byteLen: var_byteLen,
+      suggestedName: var_suggestedName,
+    );
+  }
+
+  @protected
+  ExportStatusResult sse_decode_export_status_result(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_status = sse_decode_opt_box_autoadd_export_status(deserializer);
+    var var_error = sse_decode_opt_String(deserializer);
+    return ExportStatusResult(status: var_status, error: var_error);
+  }
+
+  @protected
   double sse_decode_f_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getFloat64();
+  }
+
+  @protected
+  FootprintPoint sse_decode_footprint_point(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_x = sse_decode_f_64(deserializer);
+    var var_y = sse_decode_f_64(deserializer);
+    return FootprintPoint(x: var_x, y: var_y);
+  }
+
+  @protected
+  FootprintResult sse_decode_footprint_result(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_points = sse_decode_list_footprint_point(deserializer);
+    var var_cropW = sse_decode_f_64(deserializer);
+    var var_cropH = sse_decode_f_64(deserializer);
+    var var_fullW = sse_decode_f_64(deserializer);
+    var var_wrapsLongitude = sse_decode_bool(deserializer);
+    var var_error = sse_decode_opt_String(deserializer);
+    return FootprintResult(
+      points: var_points,
+      cropW: var_cropW,
+      cropH: var_cropH,
+      fullW: var_fullW,
+      wrapsLongitude: var_wrapsLongitude,
+      error: var_error,
+    );
   }
 
   @protected
@@ -391,6 +1235,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <String>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<FootprintPoint> sse_decode_list_footprint_point(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FootprintPoint>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_footprint_point(deserializer));
     }
     return ans_;
   }
@@ -408,6 +1266,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  EditorState? sse_decode_opt_box_autoadd_editor_state(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_editor_state(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ExportStatus? sse_decode_opt_box_autoadd_export_status(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_export_status(deserializer));
     } else {
       return null;
     }
@@ -432,6 +1316,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_source_summary(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_32(deserializer));
     } else {
       return null;
     }
@@ -541,6 +1436,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_editor_state(
+    EditorState self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_editor_state(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_export_status(
+    ExportStatus self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_export_status(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_f_64(self, serializer);
@@ -556,9 +1469,123 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self, serializer);
+  }
+
+  @protected
+  void sse_encode_editor_open_result(
+    EditorOpenResult self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_u_32(self.sessionId, serializer);
+    sse_encode_opt_box_autoadd_editor_state(self.state, serializer);
+    sse_encode_opt_String(self.error, serializer);
+  }
+
+  @protected
+  void sse_encode_editor_state(EditorState self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.sessionId, serializer);
+    sse_encode_String(self.aspect, serializer);
+    sse_encode_f_64(self.aspectRatio, serializer);
+    sse_encode_f_64(self.yawDeg, serializer);
+    sse_encode_f_64(self.pitchDeg, serializer);
+    sse_encode_f_64(self.horizonBarDeg, serializer);
+    sse_encode_f_64(self.hfovDeg, serializer);
+    sse_encode_f_64(self.vfovDeg, serializer);
+    sse_encode_f_64(self.focal35Mm, serializer);
+    sse_encode_f_64(self.focalPx, serializer);
+    sse_encode_u_32(self.outputW, serializer);
+    sse_encode_u_32(self.outputH, serializer);
+    sse_encode_bool(self.canExport, serializer);
+    sse_encode_f_64(self.quatW, serializer);
+    sse_encode_f_64(self.quatX, serializer);
+    sse_encode_f_64(self.quatY, serializer);
+    sse_encode_f_64(self.quatZ, serializer);
+    sse_encode_f_64(self.minHfovDeg, serializer);
+    sse_encode_f_64(self.maxHfovDeg, serializer);
+    sse_encode_f_64(self.minFocal35Mm, serializer);
+    sse_encode_f_64(self.maxFocal35Mm, serializer);
+    sse_encode_f_64(self.defaultFocal35Mm, serializer);
+  }
+
+  @protected
+  void sse_encode_editor_state_result(
+    EditorStateResult self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_editor_state(self.state, serializer);
+    sse_encode_opt_String(self.error, serializer);
+  }
+
+  @protected
+  void sse_encode_export_start_result(
+    ExportStartResult self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_u_32(self.jobId, serializer);
+    sse_encode_opt_String(self.error, serializer);
+  }
+
+  @protected
+  void sse_encode_export_status(ExportStatus self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.jobId, serializer);
+    sse_encode_String(self.phase, serializer);
+    sse_encode_f_64(self.progress, serializer);
+    sse_encode_bool(self.done, serializer);
+    sse_encode_bool(self.cancelled, serializer);
+    sse_encode_opt_String(self.error, serializer);
+    sse_encode_opt_String(self.outputPath, serializer);
+    sse_encode_u_32(self.width, serializer);
+    sse_encode_u_32(self.height, serializer);
+    sse_encode_u_32(self.byteLen, serializer);
+    sse_encode_String(self.suggestedName, serializer);
+  }
+
+  @protected
+  void sse_encode_export_status_result(
+    ExportStatusResult self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_export_status(self.status, serializer);
+    sse_encode_opt_String(self.error, serializer);
+  }
+
+  @protected
   void sse_encode_f_64(double self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putFloat64(self);
+  }
+
+  @protected
+  void sse_encode_footprint_point(
+    FootprintPoint self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_64(self.x, serializer);
+    sse_encode_f_64(self.y, serializer);
+  }
+
+  @protected
+  void sse_encode_footprint_result(
+    FootprintResult self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_footprint_point(self.points, serializer);
+    sse_encode_f_64(self.cropW, serializer);
+    sse_encode_f_64(self.cropH, serializer);
+    sse_encode_f_64(self.fullW, serializer);
+    sse_encode_bool(self.wrapsLongitude, serializer);
+    sse_encode_opt_String(self.error, serializer);
   }
 
   @protected
@@ -567,6 +1594,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_footprint_point(
+    List<FootprintPoint> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_footprint_point(item, serializer);
     }
   }
 
@@ -591,6 +1630,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_editor_state(
+    EditorState? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_editor_state(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_export_status(
+    ExportStatus? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_export_status(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -610,6 +1675,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_source_summary(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_32(self, serializer);
     }
   }
 

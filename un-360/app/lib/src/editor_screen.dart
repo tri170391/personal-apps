@@ -1,0 +1,968 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:file_picker/file_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'export_dialog.dart';
+import 'minimap.dart';
+import 'preview_surface.dart';
+import 'rust/api/editor.dart';
+import 'rust/api/preview.dart';
+import 'rust/api/source.dart';
+
+class EditorScreen extends StatefulWidget {
+  const EditorScreen({
+    super.key,
+    required this.sessionId,
+    required this.initialState,
+    required this.summary,
+    required this.sourcePath,
+    required this.sourceName,
+  });
+
+  final int sessionId;
+  final EditorState initialState;
+  final SourceSummary summary;
+  final String sourcePath;
+  final String sourceName;
+
+  @override
+  State<EditorScreen> createState() => _EditorScreenState();
+}
+
+class _EditorScreenState extends State<EditorScreen> {
+  late EditorState _state;
+  ui.Image? _image;
+  ui.FragmentShader? _shader;
+  List<FootprintPoint> _footprint = const <FootprintPoint>[];
+  bool _loading = true;
+  String? _error;
+  bool _exporting = false;
+  double _lastScale = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _state = widget.initialState;
+    _footprint = _readFootprint();
+    _loadAssets();
+  }
+
+  @override
+  void dispose() {
+    _image?.dispose();
+    _shader?.dispose();
+    editorClose(sessionId: widget.sessionId);
+    super.dispose();
+  }
+
+  List<FootprintPoint> _readFootprint() {
+    final result = editorFootprint(sessionId: widget.sessionId, samplesPerEdge: 20);
+    if (result.error != null || result.points.length < 3) {
+      return _footprint;
+    }
+    return result.points;
+  }
+
+  Future<void> _loadAssets() async {
+    try {
+      final texture = await loadPreview(path: widget.sourcePath, maxEdge: 4096);
+      if (texture.error != null) {
+        throw StateError(texture.error!);
+      }
+      if (texture.width <= 0 || texture.height <= 0 || texture.rgba.isEmpty) {
+        throw StateError('The preview image is empty.');
+      }
+      final program = await ui.FragmentProgram.fromAsset('shaders/preview.frag');
+      final image = await _decodeRgba(texture.rgba, texture.width, texture.height);
+      final shader = program.fragmentShader();
+      if (!mounted) {
+        image.dispose();
+        shader.dispose();
+        return;
+      }
+      setState(() {
+        _image = image;
+        _shader = shader;
+        _loading = false;
+        _error = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is StateError
+          ? error.message.toString()
+          : error.toString();
+      setState(() {
+        _loading = false;
+        _error = message;
+      });
+    }
+  }
+
+  Future<ui.Image> _decodeRgba(Uint8List rgba, int width, int height) {
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      rgba,
+      width,
+      height,
+      ui.PixelFormat.rgba8888,
+      completer.complete,
+    );
+    return completer.future;
+  }
+
+  void _retry() {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    _loadAssets();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return _buildLoading(context);
+    }
+    if (_error != null || _image == null || _shader == null) {
+      return _buildError(context);
+    }
+    return _buildEditor(context);
+  }
+
+  Widget _buildLoading(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Scaffold(
+      backgroundColor: const Color(0xFF060A09),
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: CircularProgressIndicator(strokeWidth: 3),
+                ),
+                const SizedBox(height: 24),
+                Text(
+                  'Preparing preview',
+                  style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  widget.sourceName,
+                  textAlign: TextAlign.center,
+                  style: textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  'Applying the source colour profile and building the GPU preview…',
+                  textAlign: TextAlign.center,
+                  style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 24),
+                TextButton.icon(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.arrow_back),
+                  label: const Text('Back'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildError(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Scaffold(
+      backgroundColor: const Color(0xFF060A09),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 540),
+              child: Container(
+                padding: const EdgeInsets.all(28),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(
+                    color: scheme.outlineVariant.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.error_outline, size: 48, color: scheme.error),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Preview unavailable',
+                      style: textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      _error ?? 'The preview could not be loaded.',
+                      textAlign: TextAlign.center,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.4,
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 12,
+                      runSpacing: 10,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () => Navigator.of(context).maybePop(),
+                          icon: const Icon(Icons.arrow_back),
+                          label: const Text('Back'),
+                        ),
+                        FilledButton.icon(
+                          onPressed: _retry,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Try again'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEditor(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final panelWidth = (screenWidth * 0.38).clamp(280.0, 380.0).toDouble();
+    return Scaffold(
+      backgroundColor: const Color(0xFF060A09),
+      body: SafeArea(
+        child: Row(
+          children: [
+            Expanded(child: _buildPreviewColumn(context, scheme)),
+            _buildPanel(context, scheme, panelWidth),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPreviewColumn(BuildContext context, ColorScheme scheme) {
+    return Column(
+      children: [
+        _buildTopBar(context, scheme),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final size = _fitPreview(constraints);
+                if (size.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+                return Center(
+                  child: SizedBox(
+                    width: size.width,
+                    height: size.height,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onScaleStart: (_) {
+                        _lastScale = 1.0;
+                      },
+                      onScaleUpdate: (details) => _handleScale(details, size),
+                      onScaleEnd: (_) {
+                        _lastScale = 1.0;
+                      },
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: ColoredBox(
+                          color: Colors.black,
+                          child: RepaintBoundary(
+                            child: CustomPaint(
+                              size: size,
+                              painter: PreviewPainter(
+                                image: _image!,
+                                shader: _shader!,
+                                state: _state,
+                                summary: widget.summary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+        _buildHorizonBar(context, scheme),
+      ],
+    );
+  }
+
+  Size _fitPreview(BoxConstraints constraints) {
+    final aspect = _state.aspectRatio.isFinite && _state.aspectRatio > 0
+        ? _state.aspectRatio
+        : 16.0 / 9.0;
+    var width = constraints.maxWidth;
+    var height = width / aspect;
+    if (height > constraints.maxHeight) {
+      height = constraints.maxHeight;
+      width = height * aspect;
+    }
+    return Size(math.max(0.0, width), math.max(0.0, height));
+  }
+
+  Widget _buildTopBar(BuildContext context, ColorScheme scheme) {
+    final textTheme = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 10, 16, 10),
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: () => Navigator.of(context).maybePop(),
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.sourceName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${_state.aspect}  ·  ${_state.outputW} × ${_state.outputH} px  ·  sRGB',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: scheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              'LIVE',
+              style: textTheme.labelSmall?.copyWith(
+                color: scheme.onSecondaryContainer,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.0,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHorizonBar(BuildContext context, ColorScheme scheme) {
+    final textTheme = Theme.of(context).textTheme;
+    final value = _state.horizonBarDeg.clamp(-180.0, 180.0).toDouble();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Row(
+        children: [
+          const Tooltip(
+            message: 'Rotate the frame so the horizon is level',
+            child: Icon(Icons.horizontal_rule, size: 20),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            'Horizon',
+            style: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+              ),
+              child: Slider(
+                value: value,
+                min: -180,
+                max: 180,
+                onChanged: _setHorizon,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 64,
+            child: Text(
+              _signedDegrees(value),
+              textAlign: TextAlign.end,
+              style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPanel(BuildContext context, ColorScheme scheme, double width) {
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      width: width,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        border: Border(
+          left: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: 0.35),
+          ),
+        ),
+      ),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(18, 18, 18, 24),
+        children: [
+          _panelLabel(scheme, textTheme, 'FRAME'),
+          const SizedBox(height: 10),
+          MinimapView(
+            image: _image!,
+            summary: widget.summary,
+            footprint: _footprint,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'The outline is the current frame footprint on the source crop. Drag the preview to pan; pinch to change focal length.',
+            style: textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
+          const SizedBox(height: 8),
+          _buildFocalSection(context, scheme, textTheme),
+          const SizedBox(height: 10),
+          Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
+          const SizedBox(height: 8),
+          _infoRow(scheme, textTheme, 'Aspect', _state.aspect),
+          _infoRow(
+            scheme,
+            textTheme,
+            'Native output',
+            '${_state.outputW} × ${_state.outputH} px',
+          ),
+          const SizedBox(height: 6),
+          _buildFineControls(context, scheme, textTheme),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: _exporting ? null : _resetView,
+            icon: const Icon(Icons.restart_alt),
+            label: const Text('Reset view'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(46),
+            ),
+          ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            onPressed: (_state.canExport && !_exporting) ? _export : null,
+            icon: _exporting
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.download_outlined),
+            label: Text(_exporting ? 'Exporting…' : 'Export JPEG'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+            ),
+          ),
+          if (!_state.canExport) ...[
+            const SizedBox(height: 10),
+            Text(
+              'This view cannot be exported at native resolution. Adjust the framing.',
+              style: textTheme.bodySmall?.copyWith(color: scheme.error),
+            ),
+          ],
+          const SizedBox(height: 14),
+          Text(
+            'Export is a flat sRGB JPEG with the native-par pixel size. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.',
+            style: textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.35,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFocalSection(
+    BuildContext context,
+    ColorScheme scheme,
+    TextTheme textTheme,
+  ) {
+    final minimum = _state.minFocal35Mm;
+    final maximum = _state.maxFocal35Mm;
+    final hasRange = minimum.isFinite &&
+        maximum.isFinite &&
+        minimum > 0 &&
+        maximum > minimum;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _panelLabel(scheme, textTheme, 'FOCAL LENGTH'),
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            Text(
+              '${_formatFocal(_state.focal35Mm)} mm',
+              style: textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '35 mm equivalent',
+              style: textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        SliderTheme(
+          data: _compactSliderTheme(context),
+          child: Slider(
+            value: hasRange ? _focalT() : 0.5,
+            min: 0,
+            max: 1,
+            onChanged: hasRange ? _setFocal : null,
+          ),
+        ),
+        Row(
+          children: [
+            Text(
+              'Wide',
+              style: textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              'Telephoto',
+              style: textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        _infoRow(
+          scheme,
+          textTheme,
+          'Field of view',
+          '${_state.hfovDeg.toStringAsFixed(1)}° × ${_state.vfovDeg.toStringAsFixed(1)}°',
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFineControls(
+    BuildContext context,
+    ColorScheme scheme,
+    TextTheme textTheme,
+  ) {
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(bottom: 8),
+      title: Text(
+        'Precise framing',
+        style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+      ),
+      subtitle: Text(
+        'Yaw and pitch',
+        style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+      ),
+      children: [
+        _buildAngleControl(
+          context,
+          scheme,
+          textTheme,
+          label: 'Yaw',
+          value: _state.yawDeg,
+          minimum: -180,
+          maximum: 180,
+          onChanged: _setYaw,
+        ),
+        _buildAngleControl(
+          context,
+          scheme,
+          textTheme,
+          label: 'Pitch',
+          value: _state.pitchDeg,
+          minimum: -90,
+          maximum: 90,
+          onChanged: _setPitch,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAngleControl(
+    BuildContext context,
+    ColorScheme scheme,
+    TextTheme textTheme, {
+    required String label,
+    required double value,
+    required double minimum,
+    required double maximum,
+    required ValueChanged<double> onChanged,
+  }) {
+    final clamped = value.isFinite
+        ? value.clamp(minimum, maximum).toDouble()
+        : 0.0;
+    return Column(
+      children: [
+        Row(
+          children: [
+            Text(
+              label,
+              style: textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              _signedDegrees(clamped),
+              style: textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+        SliderTheme(
+          data: _compactSliderTheme(context),
+          child: Slider(
+            value: clamped,
+            min: minimum,
+            max: maximum,
+            onChanged: onChanged,
+          ),
+        ),
+      ],
+    );
+  }
+
+  SliderThemeData _compactSliderTheme(BuildContext context) {
+    return SliderTheme.of(context).copyWith(
+      trackHeight: 3,
+      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+    );
+  }
+
+  Widget _panelLabel(ColorScheme scheme, TextTheme textTheme, String text) {
+    return Text(
+      text,
+      style: textTheme.labelSmall?.copyWith(
+        color: scheme.primary,
+        letterSpacing: 1.2,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+  }
+
+  Widget _infoRow(
+    ColorScheme scheme,
+    TextTheme textTheme,
+    String label,
+    String value,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Text(
+            label,
+            style: textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _handleScale(ScaleUpdateDetails details, Size viewport) {
+    final delta = details.focalPointDelta;
+    if (delta.dx.abs() > 0.01 || delta.dy.abs() > 0.01) {
+      _apply(
+        editorPan(
+          sessionId: widget.sessionId,
+          dx: delta.dx,
+          dy: delta.dy,
+          viewportW: viewport.width,
+          viewportH: viewport.height,
+        ),
+      );
+    }
+    final scale = details.scale;
+    if (!scale.isFinite || scale <= 0) return;
+    if (_lastScale <= 0 || !_lastScale.isFinite) {
+      _lastScale = scale;
+    }
+    final factor = scale / _lastScale;
+    _lastScale = scale;
+    if ((factor - 1.0).abs() > 0.005) {
+      _apply(editorZoom(sessionId: widget.sessionId, factor: factor));
+    }
+  }
+
+  void _apply(EditorStateResult result) {
+    if (!mounted) return;
+    final error = result.error;
+    if (error != null) {
+      _showMessage(error);
+      return;
+    }
+    final state = result.state;
+    if (state == null || state == _state) return;
+    final footprint = _readFootprint();
+    setState(() {
+      _state = state;
+      _footprint = footprint;
+    });
+  }
+
+  void _setFocal(double t) {
+    final minimum = _state.minFocal35Mm;
+    final maximum = _state.maxFocal35Mm;
+    if (!minimum.isFinite ||
+        !maximum.isFinite ||
+        minimum <= 0 ||
+        maximum <= minimum ||
+        !t.isFinite) {
+      return;
+    }
+    final focal = (minimum * math.pow(maximum / minimum, t)).toDouble();
+    _apply(
+      editorSetFocal(sessionId: widget.sessionId, focal35Mm: focal),
+    );
+  }
+
+  double _focalT() {
+    final minimum = _state.minFocal35Mm;
+    final maximum = _state.maxFocal35Mm;
+    if (!minimum.isFinite ||
+        !maximum.isFinite ||
+        minimum <= 0 ||
+        maximum <= minimum) {
+      return 0.5;
+    }
+    final t = math.log(_state.focal35Mm / minimum) / math.log(maximum / minimum);
+    return t.clamp(0.0, 1.0).toDouble();
+  }
+
+  void _setHorizon(double value) {
+    _apply(
+      editorSetHorizon(
+        sessionId: widget.sessionId,
+        correctionDeg: value,
+      ),
+    );
+  }
+
+  void _setYaw(double value) {
+    _apply(
+      editorSetView(
+        sessionId: widget.sessionId,
+        yawDeg: value,
+        pitchDeg: _state.pitchDeg,
+        horizonCorrectionDeg: _state.horizonBarDeg,
+        focal35Mm: _state.focal35Mm,
+      ),
+    );
+  }
+
+  void _setPitch(double value) {
+    _apply(
+      editorSetView(
+        sessionId: widget.sessionId,
+        yawDeg: _state.yawDeg,
+        pitchDeg: value,
+        horizonCorrectionDeg: _state.horizonBarDeg,
+        focal35Mm: _state.focal35Mm,
+      ),
+    );
+  }
+
+  void _resetView() {
+    if (_exporting) return;
+    _apply(editorReset(sessionId: widget.sessionId));
+  }
+
+  Future<void> _export() async {
+    if (_exporting || !_state.canExport) return;
+    setState(() {
+      _exporting = true;
+    });
+    String? tempPath;
+    int? jobId;
+    try {
+      final directory = await getTemporaryDirectory();
+      tempPath =
+          '${directory.path}${Platform.pathSeparator}un360-export-${DateTime.now().microsecondsSinceEpoch}.jpg';
+      final started = editorExportStart(
+        sessionId: widget.sessionId,
+        outputPath: tempPath,
+      );
+      jobId = started.jobId;
+      if (jobId == null) {
+        if (mounted) {
+          _showMessage(started.error ?? 'The export could not start.');
+        }
+        return;
+      }
+      if (!mounted) return;
+      final outcome = await showExportProgressDialog(context, jobId);
+      if (!mounted) return;
+      final status = outcome.status;
+      if (status == null) {
+        _showMessage(outcome.error ?? 'The export failed.');
+        return;
+      }
+      if (status.cancelled) {
+        _showMessage('Export cancelled.');
+        return;
+      }
+      if (status.error != null) {
+        _showMessage('Export failed: ${status.error}');
+        return;
+      }
+      final outputPath = status.outputPath ?? tempPath;
+      if (outputPath == null) {
+        _showMessage('The export did not produce a file.');
+        return;
+      }
+      final fileName = status.suggestedName.isNotEmpty
+          ? status.suggestedName
+          : 'un-360.jpg';
+      final saved = await _saveExport(outputPath, fileName);
+      if (!mounted) return;
+      if (saved) {
+        _showMessage('Saved flattened JPEG.');
+      } else {
+        _showMessage('Save cancelled.');
+      }
+    } catch (error) {
+      if (mounted) {
+        _showMessage('Export failed: $error');
+      }
+    } finally {
+      if (jobId != null) {
+        editorExportCleanup(jobId: jobId);
+      }
+      if (tempPath != null) {
+        try {
+          final file = File(tempPath);
+          if (await file.exists()) {
+            await file.delete();
+          }
+        } catch (_) {
+          // The cache file is disposable.
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _exporting = false;
+        });
+      }
+    }
+  }
+
+  Future<bool> _saveExport(String path, String fileName) async {
+    try {
+      if (FilePicker.supportsSaveFileFromStream) {
+        final stream = File(path)
+            .openRead()
+            .map((chunk) => Uint8List.fromList(chunk));
+        final saved = await FilePicker.saveFileFromStream(
+          fileName: fileName,
+          data: stream,
+          mimeType: 'image/jpeg',
+          dialogTitle: 'Save flattened JPEG',
+        );
+        return saved != null;
+      }
+      final bytes = await File(path).readAsBytes();
+      final saved = await FilePicker.saveFile(
+        fileName: fileName,
+        bytes: bytes,
+        mimeType: 'image/jpeg',
+        dialogTitle: 'Save flattened JPEG',
+      );
+      return saved != null;
+    } catch (error) {
+      if (mounted) {
+        _showMessage('Could not save the export: $error');
+      }
+      return false;
+    }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  String _formatFocal(double value) {
+    return value >= 10 ? value.toStringAsFixed(0) : value.toStringAsFixed(1);
+  }
+
+  String _signedDegrees(double value) {
+    final magnitude = value.abs();
+    if (magnitude < 0.05) return '0.0°';
+    final text = magnitude.toStringAsFixed(1);
+    return value > 0 ? '+$text°' : '−$text°';
+  }
+}

@@ -6,6 +6,7 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
+import 'api/editor.dart';
 import 'api/preview.dart';
 import 'api/simple.dart';
 import 'api/source.dart';
@@ -32,16 +33,52 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  EditorState dco_decode_box_autoadd_editor_state(dynamic raw);
+
+  @protected
+  ExportStatus dco_decode_box_autoadd_export_status(dynamic raw);
+
+  @protected
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
   SourceSummary dco_decode_box_autoadd_source_summary(dynamic raw);
 
   @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  EditorOpenResult dco_decode_editor_open_result(dynamic raw);
+
+  @protected
+  EditorState dco_decode_editor_state(dynamic raw);
+
+  @protected
+  EditorStateResult dco_decode_editor_state_result(dynamic raw);
+
+  @protected
+  ExportStartResult dco_decode_export_start_result(dynamic raw);
+
+  @protected
+  ExportStatus dco_decode_export_status(dynamic raw);
+
+  @protected
+  ExportStatusResult dco_decode_export_status_result(dynamic raw);
+
+  @protected
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FootprintPoint dco_decode_footprint_point(dynamic raw);
+
+  @protected
+  FootprintResult dco_decode_footprint_result(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<FootprintPoint> dco_decode_list_footprint_point(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -50,10 +87,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  EditorState? dco_decode_opt_box_autoadd_editor_state(dynamic raw);
+
+  @protected
+  ExportStatus? dco_decode_opt_box_autoadd_export_status(dynamic raw);
+
+  @protected
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
 
   @protected
   SourceSummary? dco_decode_opt_box_autoadd_source_summary(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
   PreviewTexture dco_decode_preview_texture(dynamic raw);
@@ -83,6 +129,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  EditorState sse_decode_box_autoadd_editor_state(SseDeserializer deserializer);
+
+  @protected
+  ExportStatus sse_decode_box_autoadd_export_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
@@ -91,10 +145,48 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  EditorOpenResult sse_decode_editor_open_result(SseDeserializer deserializer);
+
+  @protected
+  EditorState sse_decode_editor_state(SseDeserializer deserializer);
+
+  @protected
+  EditorStateResult sse_decode_editor_state_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExportStartResult sse_decode_export_start_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExportStatus sse_decode_export_status(SseDeserializer deserializer);
+
+  @protected
+  ExportStatusResult sse_decode_export_status_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FootprintPoint sse_decode_footprint_point(SseDeserializer deserializer);
+
+  @protected
+  FootprintResult sse_decode_footprint_result(SseDeserializer deserializer);
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<FootprintPoint> sse_decode_list_footprint_point(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -103,12 +195,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  EditorState? sse_decode_opt_box_autoadd_editor_state(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExportStatus? sse_decode_opt_box_autoadd_export_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
   SourceSummary? sse_decode_opt_box_autoadd_source_summary(
     SseDeserializer deserializer,
   );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   PreviewTexture sse_decode_preview_texture(SseDeserializer deserializer);
@@ -143,6 +248,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_editor_state(
+    EditorState self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_export_status(
+    ExportStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
@@ -152,10 +269,61 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_editor_open_result(
+    EditorOpenResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_editor_state(EditorState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_editor_state_result(
+    EditorStateResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_export_start_result(
+    ExportStartResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_export_status(ExportStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_export_status_result(
+    ExportStatusResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_footprint_point(
+    FootprintPoint self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_footprint_result(
+    FootprintResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_footprint_point(
+    List<FootprintPoint> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -167,6 +335,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_editor_state(
+    EditorState? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_export_status(
+    ExportStatus? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
   @protected
@@ -174,6 +354,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SourceSummary? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_preview_texture(
