@@ -148,8 +148,14 @@ fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     merged
 }
 
+fn parse_xml(xml: &str) -> Result<Document<'_>, MetadataError> {
+    crate::xml_guard::check_depth(xml)
+        .map_err(|error| MetadataError::InvalidXml(error.to_owned()))?;
+    Document::parse(xml).map_err(|error| MetadataError::InvalidXml(error.to_string()))
+}
+
 fn document_uses_gpano_namespace(xml: &str) -> Result<bool, MetadataError> {
-    let doc = Document::parse(xml).map_err(|error| MetadataError::InvalidXml(error.to_string()))?;
+    let doc = parse_xml(xml)?;
     for node in doc.descendants() {
         if !node.is_element() {
             continue;
@@ -176,7 +182,7 @@ pub fn strip_gpano_from_xmp(xml: &str) -> Result<String, MetadataError> {
     if !xml.contains(GPANO_NAMESPACE) {
         return Ok(xml.to_owned());
     }
-    let doc = Document::parse(xml).map_err(|error| MetadataError::InvalidXml(error.to_string()))?;
+    let doc = parse_xml(xml)?;
     let mut ranges = Vec::new();
     for node in doc.descendants() {
         if !node.is_element() {

@@ -286,7 +286,13 @@ fn parse_pose_value(
 }
 
 fn gpano_properties(xml: &str) -> Result<HashMap<String, String>, GeometryError> {
-    let document = roxmltree::Document::parse(xml.trim_matches('\0')).map_err(|error| {
+    let xml = xml.trim_matches('\0');
+    if let Err(error) = crate::xml_guard::check_depth(xml) {
+        return Err(GeometryError::NoGpano(format!(
+            "XMP packet nesting is unsupported: {error}"
+        )));
+    }
+    let document = roxmltree::Document::parse(xml).map_err(|error| {
         GeometryError::NoGpano(format!("XMP packet is not parseable XML: {error}"))
     })?;
     let mut props = HashMap::new();

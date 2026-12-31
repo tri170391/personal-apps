@@ -11,6 +11,7 @@ pub mod jpeg;
 pub mod metadata;
 pub mod resample;
 pub mod view;
+mod xml_guard;
 
 pub use gpano::{GeometryError, PanoGeometry, Pose, SourceError, ValidationState};
 pub use colour::{

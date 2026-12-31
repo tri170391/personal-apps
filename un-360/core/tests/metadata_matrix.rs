@@ -1,4 +1,4 @@
-use un360_core::gpano::GPANO_NAMESPACE;
+use un360_core::gpano::{parse_gpano_xml, GPANO_NAMESPACE};
 use un360_core::metadata::{
     normalize_exif_orientation, rewrite_jpeg_metadata, strip_gpano_from_xmp,
 };
@@ -375,6 +375,7 @@ fn deep_and_wide_xmp_packets_are_handled_without_panicking() {
     }
     deep.push_str("</x:xmpmeta>");
     let _ = strip_gpano_from_xmp(&deep);
+    assert!(parse_gpano_xml(&deep, 64, 32, 1).is_err());
 
     let mut wide = format!(
         "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" xmlns:GPano=\"{GPANO_NAMESPACE}\">"
