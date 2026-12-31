@@ -352,6 +352,49 @@ struct PixelMapping {
     jacobian: [[f64; 2]; 2],
 }
 
+/// Conservative upright source-row range touched by the base-resolution EWA
+/// samples for a report. Returns `None` when any output pixel would select a
+/// prefilter level (whose tile bands can extend beyond the base footprint) or
+/// when a sample cannot be mapped; callers then keep the full source.
+pub(crate) fn needed_source_rows(
+    geometry: &PanoGeometry,
+    view: &View,
+    plan: &OutputPlan,
+) -> Option<(usize, usize)> {
+    let source_height = geometry.crop_h.round() as usize;
+    if source_height == 0 {
+        return None;
+    }
+    let orientation = view.orientation.to_mat3();
+    let support = EWA_LANCZOS_SHARP_SUPPORT;
+    let mut min_y = usize::MAX;
+    let mut max_y = 0usize;
+    for output_y in 0..plan.height {
+        let y = plan.height as f64 / 2.0 - (output_y as f64 + 0.5);
+        for output_x in 0..plan.width {
+            let x = (output_x as f64 + 0.5) - plan.width as f64 / 2.0;
+            let mapping = map_output_pixel(geometry, plan, orientation, x, y)?;
+            let j00 = mapping.jacobian[0][0];
+            let j01 = mapping.jacobian[0][1];
+            let j10 = mapping.jacobian[1][0];
+            let j11 = mapping.jacobian[1][1];
+            let extent_x = support * (j00 * j00 + j01 * j01).sqrt();
+            let extent_y = support * (j10 * j10 + j11 * j11).sqrt();
+            if extent_x.max(extent_y) > PREFILTER_SUPPORT_THRESHOLD {
+                return None;
+            }
+            let first = (mapping.point.y - extent_y - 0.5).floor() as i64;
+            let last = (mapping.point.y + extent_y - 0.5).ceil() as i64;
+            if last < 0 || first >= source_height as i64 {
+                return None;
+            }
+            min_y = min_y.min(first.max(0) as usize);
+            max_y = max_y.max(last.min(source_height as i64 - 1) as usize);
+        }
+    }
+    Some((min_y, max_y))
+}
+
 fn map_output_pixel(
     geometry: &PanoGeometry,
     plan: &OutputPlan,

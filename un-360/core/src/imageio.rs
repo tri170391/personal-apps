@@ -16,8 +16,8 @@ use crate::gpano::PanoGeometry;
 use crate::jpeg::{probe_jpeg, JpegError};
 use crate::metadata::{rewrite_jpeg_metadata, MetadataError};
 use crate::resample::{
-    render_ewa_rows_with_source_progress, render_ewa_with_source_progress, LinearSource,
-    PrefilterLevel, ResampleError,
+    needed_source_rows, render_ewa_rows_with_source_progress, render_ewa_with_source_progress,
+    LinearSource, PrefilterLevel, ResampleError,
 };
 use crate::view::View;
 use crate::LinearImage;
@@ -241,7 +241,8 @@ fn create_temp_rgb_file(scratch_dir: &Path) -> Result<TempRgbFile, String> {
 fn decode_jpeg_to_temp_file(
     bytes: &[u8],
     scratch_dir: &Path,
-) -> Result<(TempRgbFile, u32, u32), String> {
+    row_range: Option<(usize, usize)>,
+) -> Result<(TempRgbFile, u32, u32, usize, usize), String> {
     let mut temp = create_temp_rgb_file(scratch_dir)?;
     let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut decoder = mozjpeg::Decompress::new_mem(bytes).map_err(|e| e.to_string())?;
@@ -250,25 +251,50 @@ fn decode_jpeg_to_temp_file(
         let width = started.width();
         let height = started.height();
         validate_decode_dimensions(width as u32, height as u32).map_err(|e| e.to_string())?;
+        let (row_start, row_count) = match row_range {
+            Some((start, end)) => {
+                if start >= end || end > height {
+                    return Err("source scratch row range is outside the image".into());
+                }
+                (start, end - start)
+            }
+            None => (0, height),
+        };
         let line_width = width * 3;
         const BAND_ROWS: usize = 16;
         let mut band = vec![0u8; BAND_ROWS * line_width];
-        let mut remaining = height;
-        while remaining > 0 {
-            let rows = BAND_ROWS.min(remaining);
+        let mut band_start = 0usize;
+        while band_start < height {
+            let rows = BAND_ROWS.min(height - band_start);
             let slice = &mut band[..rows * line_width];
             started
                 .read_scanlines_into::<u8>(slice)
                 .map_err(|e| e.to_string())?;
-            temp.file.write_all(slice).map_err(|e| e.to_string())?;
-            remaining -= rows;
+            let band_end = band_start + rows;
+            let write_start = row_start.max(band_start);
+            let write_end = (row_start + row_count).min(band_end);
+            if write_start < write_end {
+                if write_start == band_start && write_end == band_end {
+                    temp.file.write_all(slice).map_err(|e| e.to_string())?;
+                } else {
+                    for row in write_start..write_end {
+                        let offset = (row - band_start) * line_width;
+                        temp.file
+                            .write_all(&slice[offset..offset + line_width])
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+            band_start = band_end;
         }
         started.finish().map_err(|e| e.to_string())?;
         temp.file.flush().map_err(|e| e.to_string())?;
-        Ok::<_, String>((width as u32, height as u32))
+        Ok::<_, String>((width as u32, height as u32, row_start, row_count))
     }));
     match decoded {
-        Ok(Ok((width, height))) => Ok((temp, width, height)),
+        Ok(Ok((width, height, row_start, row_count))) => {
+            Ok((temp, width, height, row_start, row_count))
+        }
         Ok(Err(error)) => Err(error),
         Err(_) => Err("the JPEG decoder aborted".into()),
     }
@@ -469,6 +495,8 @@ struct LinearTileCache {
     height: usize,
     storage_width: usize,
     storage_height: usize,
+    storage_top: usize,
+    storage_rows: usize,
     storage_orientation: u16,
     converter: LinearConverter,
     tiles: Vec<Option<LinearTile>>,
@@ -495,6 +523,8 @@ impl LinearTileCache {
         file: TempRgbFile,
         storage_width: usize,
         storage_height: usize,
+        storage_top: usize,
+        storage_rows: usize,
         orientation: u16,
         icc: Option<&[u8]>,
     ) -> Result<Self, ImageError> {
@@ -503,7 +533,15 @@ impl LinearTileCache {
             return Err(ImageError::UnsupportedOrientation(orientation));
         }
         let (width, height) = upright_image_size(storage_width, storage_height, orientation);
-        Self::from_source(
+        if storage_top
+            .checked_add(storage_rows)
+            .map_or(true, |end| end > storage_height)
+        {
+            return Err(ImageError::Decode(
+                "source scratch row range is outside the image".into(),
+            ));
+        }
+        let mut cache = Self::from_source(
             RgbSource::File(file),
             width,
             height,
@@ -511,7 +549,10 @@ impl LinearTileCache {
             storage_height,
             orientation,
             icc,
-        )
+        )?;
+        cache.storage_top = storage_top;
+        cache.storage_rows = storage_rows;
+        Ok(cache)
     }
 
     fn from_source(
@@ -575,6 +616,8 @@ impl LinearTileCache {
             height,
             storage_width,
             storage_height,
+            storage_top: 0,
+            storage_rows: storage_height,
             storage_orientation,
             converter,
             tiles: (0..tiles_x * tiles_y).map(|_| None).collect(),
@@ -605,9 +648,22 @@ impl LinearTileCache {
                 Ok(tile)
             }
             RgbSource::File(temp) => {
+                if x0
+                    .checked_add(width)
+                    .map_or(true, |end| end > self.storage_width)
+                    || y0
+                        .checked_sub(self.storage_top)
+                        .map_or(true, |top| {
+                            top.checked_add(height)
+                                .map_or(true, |end| end > self.storage_rows)
+                        })
+                {
+                    return Err("source scratch region is outside the stored crop".into());
+                }
+                let row_base = y0 - self.storage_top;
                 let mut tile = vec![0u8; width * height * 3];
                 for row in 0..height {
-                    let offset = ((y0 + row) * self.storage_width + x0) * 3;
+                    let offset = ((row_base + row) * self.storage_width + x0) * 3;
                     temp.file
                         .seek(SeekFrom::Start(offset as u64))
                         .map_err(|error| error.to_string())?;
@@ -1040,11 +1096,26 @@ fn render_jpeg_pixels_with_progress_context(
     let orientation = geometry.exif_orientation;
     let normalized_orientation = if orientation == 0 { 1 } else { orientation };
     let can_stream = (1..=8).contains(&normalized_orientation);
-    let mut temp_source: Option<(TempRgbFile, u32, u32)> = None;
+    let scratch_rows = if can_stream
+        && normalized_orientation == 1
+        && scratch_dir.is_some()
+    {
+        needed_source_rows(geometry, view, &plan).map(|(first, last)| {
+            let start = (first / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
+            let end = (((last / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE)
+                .min(geometry.source_h as usize);
+            (start, end)
+        })
+    } else {
+        None
+    };
+    let mut temp_source: Option<(TempRgbFile, u32, u32, usize, usize)> = None;
     if can_stream {
         if let Some(directory) = scratch_dir {
-            match decode_jpeg_to_temp_file(source_jpeg, directory) {
-                Ok((temp, width, height)) => temp_source = Some((temp, width, height)),
+            match decode_jpeg_to_temp_file(source_jpeg, directory, scratch_rows) {
+                Ok((temp, width, height, row_start, row_count)) => {
+                    temp_source = Some((temp, width, height, row_start, row_count));
+                }
                 Err(_) if cancelled() => return Err(ImageError::Cancelled),
                 Err(_) => {
                     // A scratch-file failure falls back to the established
@@ -1053,8 +1124,9 @@ fn render_jpeg_pixels_with_progress_context(
             }
         }
     }
-    let (width, height, decoded_source) = if let Some((_, storage_width, storage_height)) =
-        temp_source.as_ref()
+    let (width, height, decoded_source) = if let Some(
+        (_, storage_width, storage_height, _, _),
+    ) = temp_source.as_ref()
     {
         let (upright_width, upright_height) = upright_image_size(
             *storage_width as usize,
@@ -1079,10 +1151,13 @@ fn render_jpeg_pixels_with_progress_context(
     }
     progress(0.15);
     let mut source = match (temp_source, decoded_source) {
-        (Some((temp, storage_width, storage_height)), _) => LinearTileCache::from_file(
+        (Some((temp, storage_width, storage_height, row_start, row_count)), _) =>
+            LinearTileCache::from_file(
             temp,
             storage_width as usize,
             storage_height as usize,
+            row_start,
+            row_count,
             normalized_orientation,
             icc.as_deref(),
         )?,
@@ -1740,9 +1815,30 @@ mod tests {
         let jpeg = encode_jpeg_v1(&source).unwrap();
         let expected = decode_upright_jpeg(&jpeg, 1).unwrap();
         let directory = scratch_test_dir("stream");
-        let (temp, width, height) = decode_jpeg_to_temp_file(&jpeg, &directory).unwrap();
+        let (temp, width, height, row_start, row_count) =
+            decode_jpeg_to_temp_file(&jpeg, &directory, None).unwrap();
         assert_eq!((width, height), (expected.width, expected.height));
+        assert_eq!((row_start, row_count), (0, height as usize));
         assert_eq!(std::fs::read(&temp.path).unwrap(), expected.rgb);
+        let path = temp.path.clone();
+        drop(temp);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn row_cropped_scratch_contains_only_the_requested_rows() {
+        let source = LinearImage::constant(320, 160, [0.2, 0.4, 0.6]);
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let expected = decode_upright_jpeg(&jpeg, 1).unwrap();
+        let directory = scratch_test_dir("row-crop");
+        let (temp, width, height, row_start, row_count) =
+            decode_jpeg_to_temp_file(&jpeg, &directory, Some((37, 101))).unwrap();
+        assert_eq!((width, height), (expected.width, expected.height));
+        assert_eq!((row_start, row_count), (37, 64));
+        let row_bytes = width as usize * 3;
+        let expected_rows = &expected.rgb[row_start * row_bytes..(row_start + row_count) * row_bytes];
+        assert_eq!(std::fs::read(&temp.path).unwrap(), expected_rows);
         let path = temp.path.clone();
         drop(temp);
         assert!(!path.exists());
@@ -1794,12 +1890,14 @@ mod tests {
             let expected = decode_upright_jpeg(&jpeg, orientation).unwrap();
             let expected_linear = expected.to_linear_srgb();
             let directory = scratch_test_dir(&format!("orientation-{orientation}"));
-            let (temp, storage_width, storage_height) =
-                decode_jpeg_to_temp_file(&jpeg, &directory).unwrap();
+            let (temp, storage_width, storage_height, row_start, row_count) =
+                decode_jpeg_to_temp_file(&jpeg, &directory, None).unwrap();
             let mut cache = LinearTileCache::from_file(
                 temp,
                 storage_width as usize,
                 storage_height as usize,
+                row_start,
+                row_count,
                 orientation,
                 None,
             )
@@ -1869,6 +1967,53 @@ mod tests {
         .unwrap();
         assert_eq!(fallback, baseline);
         let _ = std::fs::remove_dir_all(missing.parent().unwrap());
+    }
+
+    #[test]
+    fn row_cropped_scratch_export_matches_in_memory() {
+        let geometry = geometry_for(1536, 768);
+        let view = View::from_euler(
+            0.0,
+            20.0_f64.to_radians(),
+            0.0,
+            30.0_f64.to_radians(),
+            Aspect::R16x9,
+        );
+        let plan = geometry.plan_output(&view).unwrap();
+        let (first, last) =
+            crate::resample::needed_source_rows(&geometry, &view, &plan).unwrap();
+        let tile_start = (first / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
+        let tile_end =
+            (((last / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE).min(geometry.source_h as usize);
+        assert!(
+            tile_end - tile_start < geometry.source_h as usize,
+            "expected a partial scratch row range, got {tile_start}..{tile_end}"
+        );
+        let mut source = LinearImage::new(1536, 768);
+        for y in 0..768 {
+            for x in 0..1536 {
+                source.pixels[y * 1536 + x] = [
+                    x as f32 / 1536.0,
+                    y as f32 / 768.0,
+                    ((x * 7 + y * 11) % 256) as f32 / 255.0,
+                ];
+            }
+        }
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let baseline = export_jpeg(&geometry, &view, &jpeg).unwrap();
+        let directory = scratch_test_dir("cropped-export");
+        let scratch = export_jpeg_with_progress_scratch(
+            &geometry,
+            &view,
+            &jpeg,
+            Some(&directory),
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(scratch, baseline);
+        assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
