@@ -345,6 +345,33 @@ impl PanoGeometry {
         )
     }
 
+    /// Initial view for a particular crop. A full sphere keeps the forward
+    /// centre; a partial crop starts aimed at the middle of the available
+    /// coverage so that reset cannot start outside the source. Roll is still
+    /// corrected from PoseRollDegrees. For partial crops the crop geometry
+    /// already locates the image direction, so PosePitchDegrees is not added
+    /// on top of that centre.
+    pub fn initial_view_for_coverage(&self, hfov_rad: f64, aspect: Aspect) -> View {
+        if self.covers_full_sphere() {
+            return self.initial_view(hfov_rad, aspect);
+        }
+        let (yaw, pitch) = self.coverage_center_rad();
+        View::from_euler(yaw, pitch, -self.pose.roll_rad(), hfov_rad, aspect)
+    }
+
+    /// Longitude/latitude in radians of the centre of the available GPano
+    /// crop. For a full sphere this is the forward direction.
+    pub fn coverage_center_rad(&self) -> (f64, f64) {
+        if self.covers_full_sphere() {
+            return (0.0, 0.0);
+        }
+        let centre_x = (self.left + self.crop_w / 2.0).rem_euclid(self.full_w);
+        let centre_y = self.top + self.crop_h / 2.0;
+        let longitude = (centre_x / self.full_w - 0.5) * 2.0 * PI;
+        let latitude = ((0.5 - centre_y / self.full_h) * PI).clamp(-PI / 2.0, PI / 2.0);
+        (longitude, latitude)
+    }
+
     /// Map a source-sphere direction to scaled source pixel coordinates.
     /// Returns None outside the available crop. Full-width crops only wrap;
     /// partial crops never do.
@@ -644,6 +671,21 @@ mod tests {
         approx(pitch, (-2.0_f64).to_radians(), 1e-9);
         approx(roll, (-5.0_f64).to_radians(), 1e-9);
         approx(geometry.pose.horizon_bar_deg(), 5.0, 1e-9);
+    }
+
+    #[test]
+    fn partial_crop_initial_view_centres_on_coverage() {
+        let pose = Pose {
+            heading_deg: Some(123.0),
+            pitch_deg: Some(15.0),
+            roll_deg: Some(5.0),
+        };
+        let geometry = geometry(8000.0, 4000.0, 2000.0, 2000.0, 2000.0, 1000.0, pose);
+        let view = geometry.initial_view_for_coverage(60.0_f64.to_radians(), Aspect::R16x9);
+        let (yaw, pitch, roll) = view.yaw_pitch_roll_rad();
+        approx(yaw, (-45.0_f64).to_radians(), 1e-9);
+        approx(pitch, 0.0, 1e-9);
+        approx(roll, (-5.0_f64).to_radians(), 1e-9);
     }
 
     #[test]
