@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -14,6 +15,8 @@ import 'preview_surface.dart';
 import 'rust/api/editor.dart';
 import 'rust/api/preview.dart';
 import 'rust/api/source.dart';
+
+enum _ExportAction { save, share }
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen({
@@ -839,15 +842,17 @@ class _EditorScreenState extends State<EditorScreen> {
     _apply(editorReset(sessionId: widget.sessionId));
   }
 
-  Future<void> _export() async {
+  Future<void> _export({bool share = false}) async {
     if (_exporting || !_state.canExport) return;
     setState(() {
       _exporting = true;
     });
     String? tempPath;
     int? jobId;
+    var keepTemp = false;
     try {
       final directory = await getTemporaryDirectory();
+      await _sweepStaleExports(directory);
       tempPath =
           '${directory.path}${Platform.pathSeparator}un360-export-${DateTime.now().microsecondsSinceEpoch}.jpg';
       final started = editorExportStart(
@@ -885,12 +890,21 @@ class _EditorScreenState extends State<EditorScreen> {
       final fileName = status.suggestedName.isNotEmpty
           ? status.suggestedName
           : 'un-360.jpg';
-      final saved = await _saveExport(outputPath, fileName);
-      if (!mounted) return;
-      if (saved) {
-        _showMessage('Saved flattened JPEG.');
+      if (share) {
+        final shared = await _shareExport(outputPath);
+        if (!mounted) return;
+        if (shared) {
+          keepTemp = true;
+          _showMessage('Opened the Android share sheet.');
+        }
       } else {
-        _showMessage('Save cancelled.');
+        final saved = await _saveExport(outputPath, fileName);
+        if (!mounted) return;
+        if (saved) {
+          _showMessage('Saved flattened JPEG.');
+        } else {
+          _showMessage('Save cancelled.');
+        }
       }
     } catch (error) {
       if (mounted) {
@@ -900,7 +914,7 @@ class _EditorScreenState extends State<EditorScreen> {
       if (jobId != null) {
         editorExportCleanup(jobId: jobId);
       }
-      if (tempPath != null) {
+      if (tempPath != null && !keepTemp) {
         try {
           final file = File(tempPath);
           if (await file.exists()) {
@@ -920,7 +934,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Future<void> _openExportSheet() async {
     if (_exporting || !_state.canExport) return;
-    final shouldExport = await showModalBottomSheet<bool>(
+    final action = await showModalBottomSheet<_ExportAction>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -1097,17 +1111,28 @@ class _EditorScreenState extends State<EditorScreen> {
                       children: [
                         Expanded(
                           child: OutlinedButton(
-                            onPressed: () => Navigator.of(sheetContext).pop(false),
+                            onPressed: () => Navigator.of(sheetContext).pop(),
                             child: const Text('Cancel'),
                           ),
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: canStartExport
+                                ? () => Navigator.of(sheetContext)
+                                    .pop(_ExportAction.share)
+                                : null,
+                            child: const Text('Share'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: FilledButton(
                             onPressed: canStartExport
-                                ? () => Navigator.of(sheetContext).pop(true)
+                                ? () => Navigator.of(sheetContext)
+                                    .pop(_ExportAction.save)
                                 : null,
-                            child: const Text('Export'),
+                            child: const Text('Save'),
                           ),
                         ),
                       ],
@@ -1120,8 +1145,53 @@ class _EditorScreenState extends State<EditorScreen> {
         );
       },
     );
-    if (shouldExport != true || !mounted) return;
-    await _export();
+    if (action == null || !mounted) return;
+    await _export(share: action == _ExportAction.share);
+  }
+
+  Future<void> _sweepStaleExports(Directory directory) async {
+    try {
+      final now = DateTime.now();
+      await for (final entity in directory.list()) {
+        if (entity is! File) continue;
+        final name = entity.path.split(Platform.pathSeparator).last;
+        final isExport =
+            name.startsWith('un360-export-') && name.endsWith('.jpg');
+        final isPart =
+            name.startsWith('.un360-export-') && name.endsWith('.jpg.part');
+        if (!isExport && !isPart) continue;
+        if (now.difference(await entity.lastModified()) <
+            const Duration(hours: 24)) {
+          continue;
+        }
+        try {
+          await entity.delete();
+        } catch (_) {
+          // Another cleanup or the OS may already have removed it.
+        }
+      }
+    } catch (_) {
+      // Temporary-directory cleanup is best effort.
+    }
+  }
+
+  Future<bool> _shareExport(String path) async {
+    const channel = MethodChannel('com.aio.un360/share');
+    try {
+      final shared =
+          await channel.invokeMethod<bool>('shareFile', {'path': path});
+      return shared ?? false;
+    } on PlatformException catch (error) {
+      if (mounted) {
+        _showMessage('Could not share the export: ${error.message ?? error.code}');
+      }
+      return false;
+    } catch (error) {
+      if (mounted) {
+        _showMessage('Could not share the export: $error');
+      }
+      return false;
+    }
   }
 
   Future<bool> _saveExport(String path, String fileName) async {
