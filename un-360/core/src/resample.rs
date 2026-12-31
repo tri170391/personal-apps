@@ -352,23 +352,28 @@ struct PixelMapping {
     jacobian: [[f64; 2]; 2],
 }
 
-/// Conservative upright source-row range touched by the base-resolution EWA
-/// samples for a report. Returns `None` when any output pixel would select a
-/// prefilter level (whose tile bands can extend beyond the base footprint) or
-/// when a sample cannot be mapped; callers then keep the full source.
-pub(crate) fn needed_source_rows(
+/// Conservative upright source rectangle touched by the base-resolution EWA
+/// samples, returned as inclusive `(min_x, max_x, min_y, max_y)`. Returns
+/// `None` when any output pixel would select a prefilter level (whose tile
+/// bands can extend beyond the base footprint), when a sample cannot be
+/// mapped, or when wrapped x samples cross the longitude seam (a single
+/// rectangle cannot represent both ends). Callers then keep the full source.
+pub(crate) fn needed_source_rect(
     geometry: &PanoGeometry,
     view: &View,
     plan: &OutputPlan,
     cancelled: &dyn Fn() -> bool,
-) -> Result<Option<(usize, usize)>, ResampleError> {
+) -> Result<Option<(usize, usize, usize, usize)>, ResampleError> {
+    let source_width = geometry.crop_w.round() as usize;
     let source_height = geometry.crop_h.round() as usize;
-    if source_height == 0 {
+    if source_width == 0 || source_height == 0 {
         return Ok(None);
     }
     let orientation = view.orientation.to_mat3();
     let support = EWA_LANCZOS_SHARP_SUPPORT;
+    let mut min_x = usize::MAX;
     let mut min_y = usize::MAX;
+    let mut max_x = 0usize;
     let mut max_y = 0usize;
     for output_y in 0..plan.height {
         if cancelled() {
@@ -389,16 +394,29 @@ pub(crate) fn needed_source_rows(
             if extent_x.max(extent_y) > PREFILTER_SUPPORT_THRESHOLD {
                 return Ok(None);
             }
+            let first_x = (mapping.point.x - extent_x - 0.5).floor() as i64;
+            let last_x = (mapping.point.x + extent_x - 0.5).ceil() as i64;
+            if geometry.wraps_longitude {
+                if first_x < 0 || last_x >= source_width as i64 {
+                    return Ok(None);
+                }
+            } else {
+                if last_x < 0 || first_x >= source_width as i64 {
+                    return Ok(None);
+                }
+            }
             let first = (mapping.point.y - extent_y - 0.5).floor() as i64;
             let last = (mapping.point.y + extent_y - 0.5).ceil() as i64;
             if last < 0 || first >= source_height as i64 {
                 return Ok(None);
             }
+            min_x = min_x.min(first_x.max(0) as usize);
+            max_x = max_x.max(last_x.min(source_width as i64 - 1) as usize);
             min_y = min_y.min(first.max(0) as usize);
             max_y = max_y.max(last.min(source_height as i64 - 1) as usize);
         }
     }
-    Ok(Some((min_y, max_y)))
+    Ok(Some((min_x, max_x, min_y, max_y)))
 }
 
 fn map_output_pixel(

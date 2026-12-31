@@ -16,7 +16,7 @@ use crate::gpano::PanoGeometry;
 use crate::jpeg::{probe_jpeg, JpegError};
 use crate::metadata::{rewrite_jpeg_metadata, MetadataError};
 use crate::resample::{
-    needed_source_rows, render_ewa_rows_with_source_progress, render_ewa_with_source_progress,
+    needed_source_rect, render_ewa_rows_with_source_progress, render_ewa_with_source_progress,
     LinearSource, PrefilterLevel, ResampleError,
 };
 use crate::view::View;
@@ -1145,19 +1145,40 @@ fn render_jpeg_pixels_with_progress_context(
     let normalized_orientation = if orientation == 0 { 1 } else { orientation };
     let can_stream = (1..=8).contains(&normalized_orientation);
     let (scratch_rows, scratch_columns) = if can_stream && scratch_dir.is_some() {
-        match needed_source_rows(geometry, view, &plan, cancelled) {
-            Ok(Some((first, last))) => {
-                let start = (first / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
-                let end = (((last / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE)
+        match needed_source_rect(geometry, view, &plan, cancelled) {
+            Ok(Some((min_x, max_x, min_y, max_y))) => {
+                let x0 = (min_x / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
+                let x1 = (((max_x / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE)
+                    .min(geometry.source_w as usize);
+                let y0 = (min_y / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
+                let y1 = (((max_y / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE)
                     .min(geometry.source_h as usize);
-                let height = geometry.source_h as usize;
-                match normalized_orientation {
-                    1 | 2 => (Some((start, end)), None),
-                    3 | 4 => (Some((height - end, height - start)), None),
-                    5 | 6 => (None, Some((start, end))),
-                    7 | 8 => (None, Some((height - end, height - start))),
-                    _ => (None, None),
+                let upright_width = geometry.source_w as usize;
+                let upright_height = geometry.source_h as usize;
+                let corners = [
+                    (x0, y0),
+                    (x1 - 1, y0),
+                    (x0, y1 - 1),
+                    (x1 - 1, y1 - 1),
+                ];
+                let mut left = usize::MAX;
+                let mut right = 0usize;
+                let mut top = usize::MAX;
+                let mut bottom = 0usize;
+                for (x, y) in corners {
+                    let (storage_x, storage_y) = upright_to_storage_pixel(
+                        normalized_orientation,
+                        upright_width,
+                        upright_height,
+                        x,
+                        y,
+                    );
+                    left = left.min(storage_x);
+                    right = right.max(storage_x + 1);
+                    top = top.min(storage_y);
+                    bottom = bottom.max(storage_y + 1);
                 }
+                (Some((top, bottom)), Some((left, right)))
             }
             Ok(None) => (None, None),
             Err(ResampleError::Cancelled) => return Err(ImageError::Cancelled),
@@ -2086,7 +2107,7 @@ mod tests {
             Aspect::R16x9,
         );
         let plan = geometry.plan_output(&view).unwrap();
-        let (first, last) = crate::resample::needed_source_rows(
+        let (min_x, max_x, min_y, max_y) = crate::resample::needed_source_rect(
             &geometry,
             &view,
             &plan,
@@ -2094,12 +2115,19 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let tile_start = (first / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
-        let tile_end =
-            (((last / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE).min(geometry.source_h as usize);
+        let x_start = (min_x / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
+        let x_end =
+            (((max_x / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE).min(geometry.source_w as usize);
+        let y_start = (min_y / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
+        let y_end =
+            (((max_y / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE).min(geometry.source_h as usize);
         assert!(
-            tile_end - tile_start < geometry.source_h as usize,
-            "expected a partial scratch row range, got {tile_start}..{tile_end}"
+            x_end - x_start < geometry.source_w as usize,
+            "expected a partial scratch x range, got {x_start}..{x_end}"
+        );
+        assert!(
+            y_end - y_start < geometry.source_h as usize,
+            "expected a partial scratch y range, got {y_start}..{y_end}"
         );
         let make_jpeg = |width: usize, height: usize| {
             let mut source = LinearImage::new(width, height);
