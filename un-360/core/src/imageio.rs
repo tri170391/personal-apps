@@ -2264,6 +2264,68 @@ mod tests {
     }
 
     #[test]
+    fn cropped_scratch_export_matches_for_seam_prefilter_and_roll_views() {
+        let geometry = geometry_for(1536, 768);
+        let views = [
+            View::from_euler(
+                std::f64::consts::PI,
+                20.0_f64.to_radians(),
+                0.0,
+                30.0_f64.to_radians(),
+                Aspect::R16x9,
+            ),
+            View::from_euler(0.0, 0.0, 0.0, 150.0_f64.to_radians(), Aspect::R16x9),
+            View::from_euler(
+                65.0_f64.to_radians(),
+                -30.0_f64.to_radians(),
+                17.0_f64.to_radians(),
+                80.0_f64.to_radians(),
+                Aspect::R16x9,
+            ),
+        ];
+        let make_jpeg = |width: usize, height: usize| {
+            let mut source = LinearImage::new(width, height);
+            for y in 0..height {
+                for x in 0..width {
+                    source.pixels[y * width + x] = [
+                        x as f32 / width as f32,
+                        y as f32 / height as f32,
+                        ((x * 7 + y * 11) % 256) as f32 / 255.0,
+                    ];
+                }
+            }
+            encode_jpeg_v1(&source).unwrap()
+        };
+        let landscape = make_jpeg(1536, 768);
+        let portrait = make_jpeg(768, 1536);
+        for (view_index, view) in views.iter().enumerate() {
+            for orientation in 1..=8 {
+                let jpeg = if orientation <= 4 { &landscape } else { &portrait };
+                let mut oriented = geometry.clone();
+                oriented.exif_orientation = orientation;
+                let baseline = export_jpeg(&oriented, view, jpeg).unwrap();
+                let directory =
+                    scratch_test_dir(&format!("crop-view-{view_index}-orientation-{orientation}"));
+                let scratch = export_jpeg_with_progress_scratch(
+                    &oriented,
+                    view,
+                    jpeg,
+                    Some(&directory),
+                    &mut |_| {},
+                    &|| false,
+                )
+                .unwrap();
+                assert_eq!(
+                    scratch, baseline,
+                    "view {view_index} orientation {orientation} differed"
+                );
+                assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+                let _ = std::fs::remove_dir_all(&directory);
+            }
+        }
+    }
+
+    #[test]
     fn prefilter_samples_match_area_average_for_odd_dimensions() {
         use crate::resample::LinearSource as _;
 
