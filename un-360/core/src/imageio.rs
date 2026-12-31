@@ -203,7 +203,23 @@ pub fn encode_jpeg_v1(image: &LinearImage) -> Result<Vec<u8>, ImageError> {
         encoder.set_optimize_coding(true);
         let output_profile = srgb_profile_icc().map_err(|error| error.to_string())?;
         let mut started = encoder.start_compress(Vec::new()).map_err(|e| e.to_string())?;
-        started.write_icc_profile(&output_profile);
+        // mozjpeg 0.10.13 writes zero-based ICC chunk indices, but the ICC
+        // APP2 convention and our probe use one-based indices. Write the
+        // chunks explicitly rather than using its helper.
+        const ICC_PREFIX: &[u8; 12] = b"ICC_PROFILE\0";
+        const MAX_ICC_CHUNK_DATA: usize = 65_533 - 14;
+        let chunks: Vec<&[u8]> = output_profile.chunks(MAX_ICC_CHUNK_DATA).collect();
+        if chunks.len() > 255 {
+            return Err("ICC profile requires more than 255 JPEG chunks".to_string());
+        }
+        for (index, chunk) in chunks.iter().enumerate() {
+            let mut payload = Vec::with_capacity(14 + chunk.len());
+            payload.extend_from_slice(ICC_PREFIX);
+            payload.push(index as u8 + 1);
+            payload.push(chunks.len() as u8);
+            payload.extend_from_slice(chunk);
+            started.write_marker(mozjpeg::Marker::APP(2), &payload);
+        }
         started.write_scanlines(&rgb).map_err(|e| e.to_string())?;
         started.finish().map_err(|e| e.to_string())
     }));
