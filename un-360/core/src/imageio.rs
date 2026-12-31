@@ -1,6 +1,11 @@
 //! JPEG decode/encode wrappers and the sRGB linear-light working-space
 //! conversion used by the preview and export paths.
 
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
+
 use thiserror::Error;
 
 use crate::colour::{
@@ -81,6 +86,65 @@ fn decode_jpeg_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), ImageError> {
         }
         Ok(Err(error)) => Err(ImageError::Decode(error)),
         Err(_) => Err(ImageError::Decode("the JPEG decoder aborted".into())),
+    }
+}
+
+static NEXT_SOURCE_TEMP: AtomicU64 = AtomicU64::new(0);
+
+fn create_temp_rgb_file(scratch_dir: &Path) -> Result<TempRgbFile, String> {
+    for _ in 0..32 {
+        let id = NEXT_SOURCE_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = scratch_dir.join(format!("un360-source-{}-{id}.rgb", std::process::id()));
+        match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok(TempRgbFile { file, path }),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!("cannot create source scratch file: {error}"));
+            }
+        }
+    }
+    Err("cannot create a unique source scratch file".into())
+}
+
+/// Decode an Orientation-1 JPEG row-band by row-band into a scratch RGB8
+/// file. Other orientations keep the full-image fallback for now.
+fn decode_upright_jpeg_to_temp_file(
+    bytes: &[u8],
+    scratch_dir: &Path,
+) -> Result<(TempRgbFile, u32, u32), String> {
+    let mut temp = create_temp_rgb_file(scratch_dir)?;
+    let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut decoder = mozjpeg::Decompress::new_mem(bytes).map_err(|e| e.to_string())?;
+        decoder.dct_method(mozjpeg::DctMethod::IntegerSlow);
+        let mut started = decoder.rgb().map_err(|e| e.to_string())?;
+        let width = started.width();
+        let height = started.height();
+        let line_width = width * 3;
+        const BAND_ROWS: usize = 16;
+        let mut band = vec![0u8; BAND_ROWS * line_width];
+        let mut remaining = height;
+        while remaining > 0 {
+            let rows = BAND_ROWS.min(remaining);
+            let slice = &mut band[..rows * line_width];
+            started
+                .read_scanlines_into::<u8>(slice)
+                .map_err(|e| e.to_string())?;
+            temp.file.write_all(slice).map_err(|e| e.to_string())?;
+            remaining -= rows;
+        }
+        started.finish().map_err(|e| e.to_string())?;
+        temp.file.flush().map_err(|e| e.to_string())?;
+        Ok::<_, String>((width as u32, height as u32))
+    }));
+    match decoded {
+        Ok(Ok((width, height))) => Ok((temp, width, height)),
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err("the JPEG decoder aborted".into()),
     }
 }
 
@@ -182,6 +246,22 @@ const LINEAR_TILE_BYTES: usize =
     LINEAR_TILE_EDGE * LINEAR_TILE_EDGE * 3 * std::mem::size_of::<f32>();
 const LINEAR_TILE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
+struct TempRgbFile {
+    file: File,
+    path: PathBuf,
+}
+
+impl Drop for TempRgbFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+enum RgbSource {
+    Memory(Vec<u8>),
+    File(TempRgbFile),
+}
+
 struct LinearTile {
     used: u64,
     width: usize,
@@ -193,7 +273,7 @@ struct LinearTile {
 /// demand under a bounded LRU budget. This avoids holding a second, full
 /// f32 source image during export.
 struct LinearTileCache {
-    rgb: Vec<u8>,
+    source: RgbSource,
     width: usize,
     height: usize,
     converter: LinearConverter,
@@ -215,7 +295,7 @@ impl LinearTileCache {
         let tiles_x = width.div_ceil(LINEAR_TILE_EDGE);
         let tiles_y = height.div_ceil(LINEAR_TILE_EDGE);
         Ok(Self {
-            rgb: image.rgb,
+            source: RgbSource::Memory(image.rgb),
             width,
             height,
             converter,
@@ -227,7 +307,56 @@ impl LinearTileCache {
         })
     }
 
-    fn load_tile(&self, tile_x: usize, tile_y: usize) -> Result<LinearTile, String> {
+    fn from_file(
+        file: TempRgbFile,
+        width: usize,
+        height: usize,
+        icc: Option<&[u8]>,
+    ) -> Result<Self, ImageError> {
+        let converter = LinearConverter::new(icc)?;
+        let tiles_x = width.div_ceil(LINEAR_TILE_EDGE);
+        let tiles_y = height.div_ceil(LINEAR_TILE_EDGE);
+        Ok(Self {
+            source: RgbSource::File(file),
+            width,
+            height,
+            converter,
+            tiles: (0..tiles_x * tiles_y).map(|_| None).collect(),
+            tiles_x,
+            tile_count: 0,
+            capacity: (LINEAR_TILE_CACHE_BYTES / LINEAR_TILE_BYTES).max(1),
+            clock: 0,
+        })
+    }
+
+    fn read_tile_rgb(&mut self, x0: usize, y0: usize, width: usize, height: usize) -> Result<Vec<u8>, String> {
+        match &mut self.source {
+            RgbSource::Memory(rgb) => {
+                let mut tile = Vec::with_capacity(width * height * 3);
+                for y in y0..y0 + height {
+                    let start = (y * self.width + x0) * 3;
+                    tile.extend_from_slice(&rgb[start..start + width * 3]);
+                }
+                Ok(tile)
+            }
+            RgbSource::File(temp) => {
+                let mut tile = vec![0u8; width * height * 3];
+                for row in 0..height {
+                    let offset = ((y0 + row) * self.width + x0) * 3;
+                    temp.file
+                        .seek(SeekFrom::Start(offset as u64))
+                        .map_err(|error| error.to_string())?;
+                    let start = row * width * 3;
+                    temp.file
+                        .read_exact(&mut tile[start..start + width * 3])
+                        .map_err(|error| error.to_string())?;
+                }
+                Ok(tile)
+            }
+        }
+    }
+
+    fn load_tile(&mut self, tile_x: usize, tile_y: usize) -> Result<LinearTile, String> {
         let x0 = tile_x * LINEAR_TILE_EDGE;
         let y0 = tile_y * LINEAR_TILE_EDGE;
         if x0 >= self.width || y0 >= self.height {
@@ -235,11 +364,7 @@ impl LinearTileCache {
         }
         let tile_width = (self.width - x0).min(LINEAR_TILE_EDGE);
         let tile_height = (self.height - y0).min(LINEAR_TILE_EDGE);
-        let mut rgb = Vec::with_capacity(tile_width * tile_height * 3);
-        for y in y0..y0 + tile_height {
-            let start = (y * self.width + x0) * 3;
-            rgb.extend_from_slice(&self.rgb[start..start + tile_width * 3]);
-        }
+        let rgb = self.read_tile_rgb(x0, y0, tile_width, tile_height)?;
         let pixels = self
             .converter
             .convert(&rgb)
@@ -375,16 +500,53 @@ pub fn render_jpeg_pixels_with_progress(
     progress: &mut dyn FnMut(f32),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>, ImageError> {
+    render_jpeg_pixels_with_progress_context(
+        geometry,
+        view,
+        source_jpeg,
+        None,
+        progress,
+        cancelled,
+    )
+}
+
+fn render_jpeg_pixels_with_progress_context(
+    geometry: &PanoGeometry,
+    view: &View,
+    source_jpeg: &[u8],
+    scratch_dir: Option<&Path>,
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, ImageError> {
     if cancelled() {
         return Err(ImageError::Cancelled);
     }
     progress(0.0);
     let icc = probe_jpeg(source_jpeg)?.icc_profile;
-    let decoded = decode_upright_jpeg(source_jpeg, geometry.exif_orientation)?;
-    if decoded.width != geometry.source_w || decoded.height != geometry.source_h {
+    let orientation = geometry.exif_orientation;
+    let mut temp_source: Option<(TempRgbFile, u32, u32)> = None;
+    if (orientation == 0 || orientation == 1) {
+        if let Some(directory) = scratch_dir {
+            match decode_upright_jpeg_to_temp_file(source_jpeg, directory) {
+                Ok((temp, width, height)) => temp_source = Some((temp, width, height)),
+                Err(_) if cancelled() => return Err(ImageError::Cancelled),
+                Err(_) => {
+                    // A scratch-file failure falls back to the established
+                    // full-image decode so this cache remains an optimisation.
+                }
+            }
+        }
+    }
+    let (width, height, decoded_source) = if let Some((_, width, height)) = temp_source.as_ref() {
+        (*width, *height, None)
+    } else {
+        let decoded = decode_upright_jpeg(source_jpeg, orientation)?;
+        (decoded.width, decoded.height, Some(decoded))
+    };
+    if width != geometry.source_w || height != geometry.source_h {
         return Err(ImageError::DimensionMismatch {
-            actual_w: decoded.width,
-            actual_h: decoded.height,
+            actual_w: width,
+            actual_h: height,
             expected_w: geometry.source_w,
             expected_h: geometry.source_h,
         });
@@ -393,7 +555,13 @@ pub fn render_jpeg_pixels_with_progress(
         return Err(ImageError::Cancelled);
     }
     progress(0.15);
-    let mut source = LinearTileCache::new(decoded, icc.as_deref())?;
+    let mut source = match (temp_source, decoded_source) {
+        (Some((temp, width, height)), _) => {
+            LinearTileCache::from_file(temp, width as usize, height as usize, icc.as_deref())?
+        }
+        (None, Some(decoded)) => LinearTileCache::new(decoded, icc.as_deref())?,
+        (None, None) => unreachable!(),
+    };
     if cancelled() {
         return Err(ImageError::Cancelled);
     }
@@ -441,10 +609,50 @@ pub fn export_jpeg_with_progress(
     progress: &mut dyn FnMut(f32),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>, ImageError> {
-    let encoded = render_jpeg_pixels_with_progress(
+    export_jpeg_with_progress_context(
         geometry,
         view,
         source_jpeg,
+        None,
+        progress,
+        cancelled,
+    )
+}
+
+/// Export with an optional scratch directory for a streamed RGB8 source
+/// cache. When `scratch_dir` is `None` (or the source needs an orientation
+/// transform other than 1), the established in-memory decode path is used.
+pub fn export_jpeg_with_progress_scratch(
+    geometry: &PanoGeometry,
+    view: &View,
+    source_jpeg: &[u8],
+    scratch_dir: Option<&Path>,
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, ImageError> {
+    export_jpeg_with_progress_context(
+        geometry,
+        view,
+        source_jpeg,
+        scratch_dir,
+        progress,
+        cancelled,
+    )
+}
+
+fn export_jpeg_with_progress_context(
+    geometry: &PanoGeometry,
+    view: &View,
+    source_jpeg: &[u8],
+    scratch_dir: Option<&Path>,
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, ImageError> {
+    let encoded = render_jpeg_pixels_with_progress_context(
+        geometry,
+        view,
+        source_jpeg,
+        scratch_dir,
         &mut |fraction| progress(fraction * 0.95),
         cancelled,
     )?;
@@ -767,5 +975,78 @@ mod tests {
         )
         .unwrap();
         assert_eq!(expected, actual);
+    }
+
+    fn scratch_test_dir(label: &str) -> std::path::PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "un360-{label}-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn streaming_decode_writes_the_same_pixels_to_scratch() {
+        let source = LinearImage::constant(320, 160, [0.2, 0.4, 0.6]);
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let expected = decode_upright_jpeg(&jpeg, 1).unwrap();
+        let directory = scratch_test_dir("stream");
+        let (temp, width, height) = decode_upright_jpeg_to_temp_file(&jpeg, &directory).unwrap();
+        assert_eq!((width, height), (expected.width, expected.height));
+        assert_eq!(std::fs::read(&temp.path).unwrap(), expected.rgb);
+        let path = temp.path.clone();
+        drop(temp);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn scratch_export_matches_in_memory_and_cleans_up() {
+        let geometry = geometry_for(320, 160);
+        let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+        let mut source = LinearImage::new(320, 160);
+        for y in 0..160 {
+            for x in 0..320 {
+                source.pixels[y * 320 + x] = [
+                    x as f32 / 320.0,
+                    y as f32 / 160.0,
+                    ((x * 7 + y * 11) % 256) as f32 / 255.0,
+                ];
+            }
+        }
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let baseline = export_jpeg(&geometry, &view, &jpeg).unwrap();
+        let directory = scratch_test_dir("export");
+        let scratch = export_jpeg_with_progress_scratch(
+            &geometry,
+            &view,
+            &jpeg,
+            Some(&directory),
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(scratch, baseline);
+        assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&directory);
+
+        // A scratch-file failure must fall back to the established full decode.
+        let missing = scratch_test_dir("missing").join("absent");
+        let fallback = export_jpeg_with_progress_scratch(
+            &geometry,
+            &view,
+            &jpeg,
+            Some(&missing),
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(fallback, baseline);
+        let _ = std::fs::remove_dir_all(missing.parent().unwrap());
     }
 }

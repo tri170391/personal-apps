@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use un360_core::{
-    export_jpeg_with_progress, focal_35mm_equiv_from_hfov, hfov_from_35mm_equiv, Aspect,
-    PanoGeometry, SourcePoint, View,
+    export_jpeg_with_progress_scratch, focal_35mm_equiv_from_hfov, hfov_from_35mm_equiv,
+    Aspect, PanoGeometry, SourcePoint, View,
 };
 
 const DEFAULT_FOCAL_35MM: f64 = 24.0;
@@ -699,10 +699,17 @@ pub fn editor_export_start(session_id: u32, output_path: String) -> ExportStartR
                     current.phase = phase.to_string();
                 }
             };
-            let rendered = export_jpeg_with_progress(
+            let final_path = PathBuf::from(&output_path);
+            if let Some(parent) = final_path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| format!("cannot create output directory: {error}"))?;
+            }
+            let scratch_dir = final_path.parent().map(Path::to_path_buf);
+            let rendered = export_jpeg_with_progress_scratch(
                 &geometry,
                 &view,
                 &bytes,
+                scratch_dir.as_deref(),
                 &mut progress,
                 &|| cancel.load(Ordering::Relaxed),
             );
@@ -715,11 +722,6 @@ pub fn editor_export_start(session_id: u32, output_path: String) -> ExportStartR
                 return Ok((0, true));
             }
             update("Writing file", 0.97);
-            let final_path = PathBuf::from(&output_path);
-            if let Some(parent) = final_path.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|error| format!("cannot create output directory: {error}"))?;
-            }
             let file_name = final_path
                 .file_name()
                 .ok_or_else(|| "output path has no filename".to_string())?;
