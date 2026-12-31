@@ -1,0 +1,148 @@
+use un360_core::gpano::GPANO_NAMESPACE;
+use un360_core::{
+    decode_preview_rgba, export_jpeg, probe_jpeg, Aspect, GeometryError, PanoGeometry, SourceError,
+    View,
+};
+
+fn encode_plain(width: u16, height: u16) -> Vec<u8> {
+    let pixels = width as usize * height as usize;
+    let mut rgb = Vec::with_capacity(pixels * 3);
+    for _ in 0..pixels {
+        rgb.extend_from_slice(&[120, 140, 160]);
+    }
+    let mut bytes = Vec::new();
+    let mut encoder = jpeg_encoder::Encoder::new(&mut bytes, 90);
+    encoder
+        .encode(&rgb, width, height, jpeg_encoder::ColorType::Rgb)
+        .expect("encode plain JPEG");
+    bytes
+}
+
+fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(0xFF);
+    out.push(marker);
+    out.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+fn insert_after_soi(jpeg: &[u8], segments: &[Vec<u8>]) -> Vec<u8> {
+    let mut output = Vec::new();
+    output.extend_from_slice(&jpeg[..2]);
+    for segment in segments {
+        output.extend_from_slice(segment);
+    }
+    output.extend_from_slice(&jpeg[2..]);
+    output
+}
+
+fn xmp_segment(xmp: &str) -> Vec<u8> {
+    let mut payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+    payload.extend_from_slice(xmp.as_bytes());
+    segment(0xE1, &payload)
+}
+
+fn gpano_xmp(width: u32, height: u32) -> String {
+    format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description xmlns:GPano=\"{GPANO_NAMESPACE}\">\
+         <GPano:ProjectionType>equirectangular</GPano:ProjectionType>\
+         <GPano:FullPanoWidthPixels>{width}</GPano:FullPanoWidthPixels>\
+         <GPano:FullPanoHeightPixels>{height}</GPano:FullPanoHeightPixels>\
+         <GPano:CroppedAreaImageWidthPixels>{width}</GPano:CroppedAreaImageWidthPixels>\
+         <GPano:CroppedAreaImageHeightPixels>{height}</GPano:CroppedAreaImageHeightPixels>\
+         <GPano:CroppedAreaLeftPixels>0</GPano:CroppedAreaLeftPixels>\
+         <GPano:CroppedAreaTopPixels>0</GPano:CroppedAreaTopPixels>\
+        </rdf:Description></rdf:RDF></x:xmpmeta>"
+    )
+}
+
+fn strip_app_segments(jpeg: &[u8]) -> Vec<u8> {
+    assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
+    let mut output = vec![0xFF, 0xD8];
+    let mut position = 2usize;
+    while position + 1 < jpeg.len() {
+        let marker_start = position;
+        if jpeg[position] != 0xFF {
+            break;
+        }
+        while position < jpeg.len() && jpeg[position] == 0xFF {
+            position += 1;
+        }
+        let marker = jpeg[position];
+        position += 1;
+        if marker == 0xDA {
+            output.extend_from_slice(&jpeg[marker_start..]);
+            return output;
+        }
+        if marker == 0xD9 || marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+            break;
+        }
+        let length = u16::from_be_bytes([jpeg[position], jpeg[position + 1]]) as usize;
+        let end = position + length;
+        if !(0xE0..=0xEF).contains(&marker) {
+            output.extend_from_slice(&jpeg[marker_start..end]);
+        }
+        position = end;
+    }
+    output
+}
+
+#[test]
+fn metadata_less_and_gpano_less_sources_are_cleanly_rejected() {
+    let plain = encode_plain(64, 32);
+    let no_app = strip_app_segments(&plain);
+    let probe = probe_jpeg(&no_app).expect("a JPEG without APP segments still parses");
+    assert!(probe.xmp.is_none());
+    assert!(probe.icc_profile.is_none());
+    assert_eq!(probe.exif_orientation, None);
+    let error = PanoGeometry::from_jpeg(&no_app).expect_err("no GPano geometry should be rejected");
+    assert!(matches!(
+        error,
+        SourceError::Geometry(GeometryError::NoGpano(_))
+    ));
+
+    let xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description><dc:title xmlns:dc=\"http://purl.org/dc/elements/1.1/\">No panorama here</dc:title></rdf:Description></rdf:RDF></x:xmpmeta>";
+    let with_ordinary_xmp = insert_after_soi(&plain, &[xmp_segment(xmp)]);
+    let probe = probe_jpeg(&with_ordinary_xmp).expect("ordinary XMP parses");
+    assert!(probe.xmp.is_some());
+    let error = PanoGeometry::from_jpeg(&with_ordinary_xmp)
+        .expect_err("XMP without GPano geometry should be rejected");
+    assert!(matches!(
+        error,
+        SourceError::Geometry(GeometryError::NoGpano(_))
+    ));
+}
+
+#[test]
+fn gpano_without_icc_or_exif_uses_the_srgb_fallback_end_to_end() {
+    let width = 320u16;
+    let height = 160u16;
+    let plain = encode_plain(width, height);
+    let with_gpano = insert_after_soi(
+        &plain,
+        &[xmp_segment(&gpano_xmp(width as u32, height as u32))],
+    );
+    let probe = probe_jpeg(&with_gpano).expect("GPano JPEG parses");
+    assert!(probe.icc_profile.is_none());
+    assert_eq!(probe.exif_orientation, None);
+    let geometry = PanoGeometry::from_jpeg(&with_gpano).expect("valid GPano geometry");
+    assert_eq!(geometry.exif_orientation, 1);
+    assert_eq!(geometry.crop_w, width as f64);
+    assert!(geometry.covers_full_sphere());
+
+    let preview = decode_preview_rgba(&with_gpano, geometry.exif_orientation, 64)
+        .expect("preview with sRGB fallback");
+    assert_eq!((preview.width, preview.height), (64, 32));
+
+    let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+    let plan = geometry.plan_output(&view).expect("native output plan");
+    let exported = export_jpeg(&geometry, &view, &with_gpano).expect("export with sRGB fallback");
+    let output = probe_jpeg(&exported).expect("exported JPEG parses");
+    assert_eq!(output.width, plan.width);
+    assert_eq!(output.height, plan.height);
+    assert!(output.icc_profile.is_some());
+    let xmp = output.xmp.expect("XMP not replaced by a non-XMP packet");
+    assert!(!xmp.contains("GPano"));
+    assert!(!xmp.contains(GPANO_NAMESPACE));
+}
