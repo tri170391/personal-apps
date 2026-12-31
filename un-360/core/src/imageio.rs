@@ -242,7 +242,8 @@ fn decode_jpeg_to_temp_file(
     bytes: &[u8],
     scratch_dir: &Path,
     row_range: Option<(usize, usize)>,
-) -> Result<(TempRgbFile, u32, u32, usize, usize), String> {
+    column_range: Option<(usize, usize)>,
+) -> Result<SourceScratch, String> {
     let mut temp = create_temp_rgb_file(scratch_dir)?;
     let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut decoder = mozjpeg::Decompress::new_mem(bytes).map_err(|e| e.to_string())?;
@@ -260,7 +261,17 @@ fn decode_jpeg_to_temp_file(
             }
             None => (0, height),
         };
+        let (column_start, column_count) = match column_range {
+            Some((start, end)) => {
+                if start >= end || end > width {
+                    return Err("source scratch column range is outside the image".into());
+                }
+                (start, end - start)
+            }
+            None => (0, width),
+        };
         let line_width = width * 3;
+        let column_bytes = column_count * 3;
         const BAND_ROWS: usize = 16;
         let mut band = vec![0u8; BAND_ROWS * line_width];
         let mut band_start = 0usize;
@@ -274,13 +285,17 @@ fn decode_jpeg_to_temp_file(
             let write_start = row_start.max(band_start);
             let write_end = (row_start + row_count).min(band_end);
             if write_start < write_end {
-                if write_start == band_start && write_end == band_end {
+                if column_count == width
+                    && write_start == band_start
+                    && write_end == band_end
+                {
                     temp.file.write_all(slice).map_err(|e| e.to_string())?;
                 } else {
                     for row in write_start..write_end {
-                        let offset = (row - band_start) * line_width;
+                        let offset =
+                            (row - band_start) * line_width + column_start * 3;
                         temp.file
-                            .write_all(&slice[offset..offset + line_width])
+                            .write_all(&slice[offset..offset + column_bytes])
                             .map_err(|e| e.to_string())?;
                     }
                 }
@@ -289,12 +304,18 @@ fn decode_jpeg_to_temp_file(
         }
         started.finish().map_err(|e| e.to_string())?;
         temp.file.flush().map_err(|e| e.to_string())?;
-        Ok::<_, String>((width as u32, height as u32, row_start, row_count))
+        Ok::<_, String>(SourceScratch {
+            file: temp,
+            width: width as u32,
+            height: height as u32,
+            row_start,
+            row_count,
+            column_start,
+            column_count,
+        })
     }));
     match decoded {
-        Ok(Ok((width, height, row_start, row_count))) => {
-            Ok((temp, width, height, row_start, row_count))
-        }
+        Ok(Ok(scratch)) => Ok(scratch),
         Ok(Err(error)) => Err(error),
         Err(_) => Err("the JPEG decoder aborted".into()),
     }
@@ -462,6 +483,17 @@ struct TempRgbFile {
     path: PathBuf,
 }
 
+/// Stored-orientation RGB8 scratch plus the rectangle actually written to it.
+struct SourceScratch {
+    file: TempRgbFile,
+    width: u32,
+    height: u32,
+    row_start: usize,
+    row_count: usize,
+    column_start: usize,
+    column_count: usize,
+}
+
 impl Drop for TempRgbFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
@@ -497,6 +529,8 @@ struct LinearTileCache {
     storage_height: usize,
     storage_top: usize,
     storage_rows: usize,
+    storage_left: usize,
+    storage_file_width: usize,
     storage_orientation: u16,
     converter: LinearConverter,
     tiles: Vec<Option<LinearTile>>,
@@ -525,6 +559,8 @@ impl LinearTileCache {
         storage_height: usize,
         storage_top: usize,
         storage_rows: usize,
+        storage_left: usize,
+        storage_file_width: usize,
         orientation: u16,
         icc: Option<&[u8]>,
     ) -> Result<Self, ImageError> {
@@ -536,9 +572,12 @@ impl LinearTileCache {
         if storage_top
             .checked_add(storage_rows)
             .map_or(true, |end| end > storage_height)
+            || storage_left
+                .checked_add(storage_file_width)
+                .map_or(true, |end| end > storage_width)
         {
             return Err(ImageError::Decode(
-                "source scratch row range is outside the image".into(),
+                "source scratch range is outside the image".into(),
             ));
         }
         let mut cache = Self::from_source(
@@ -552,6 +591,8 @@ impl LinearTileCache {
         )?;
         cache.storage_top = storage_top;
         cache.storage_rows = storage_rows;
+        cache.storage_left = storage_left;
+        cache.storage_file_width = storage_file_width;
         Ok(cache)
     }
 
@@ -618,6 +659,8 @@ impl LinearTileCache {
             storage_height,
             storage_top: 0,
             storage_rows: storage_height,
+            storage_left: 0,
+            storage_file_width: storage_width,
             storage_orientation,
             converter,
             tiles: (0..tiles_x * tiles_y).map(|_| None).collect(),
@@ -649,8 +692,11 @@ impl LinearTileCache {
             }
             RgbSource::File(temp) => {
                 if x0
-                    .checked_add(width)
-                    .map_or(true, |end| end > self.storage_width)
+                    .checked_sub(self.storage_left)
+                    .map_or(true, |left| {
+                        left.checked_add(width)
+                            .map_or(true, |end| end > self.storage_file_width)
+                    })
                     || y0
                         .checked_sub(self.storage_top)
                         .map_or(true, |top| {
@@ -661,9 +707,11 @@ impl LinearTileCache {
                     return Err("source scratch region is outside the stored crop".into());
                 }
                 let row_base = y0 - self.storage_top;
+                let column_base = x0 - self.storage_left;
                 let mut tile = vec![0u8; width * height * 3];
                 for row in 0..height {
-                    let offset = ((row_base + row) * self.storage_width + x0) * 3;
+                    let offset =
+                        ((row_base + row) * self.storage_file_width + column_base) * 3;
                     temp.file
                         .seek(SeekFrom::Start(offset as u64))
                         .map_err(|error| error.to_string())?;
@@ -1096,35 +1144,38 @@ fn render_jpeg_pixels_with_progress_context(
     let orientation = geometry.exif_orientation;
     let normalized_orientation = if orientation == 0 { 1 } else { orientation };
     let can_stream = (1..=8).contains(&normalized_orientation);
-    let scratch_rows = if can_stream
-        && normalized_orientation <= 4
-        && scratch_dir.is_some()
-    {
+    let (scratch_rows, scratch_columns) = if can_stream && scratch_dir.is_some() {
         match needed_source_rows(geometry, view, &plan, cancelled) {
-            Ok(rows) => rows.map(|(first, last)| {
+            Ok(Some((first, last))) => {
                 let start = (first / LINEAR_TILE_EDGE) * LINEAR_TILE_EDGE;
                 let end = (((last / LINEAR_TILE_EDGE) + 1) * LINEAR_TILE_EDGE)
                     .min(geometry.source_h as usize);
-                if matches!(normalized_orientation, 3 | 4) {
-                    let height = geometry.source_h as usize;
-                    (height - end, height - start)
-                } else {
-                    (start, end)
+                let height = geometry.source_h as usize;
+                match normalized_orientation {
+                    1 | 2 => (Some((start, end)), None),
+                    3 | 4 => (Some((height - end, height - start)), None),
+                    5 | 6 => (None, Some((start, end))),
+                    7 | 8 => (None, Some((height - end, height - start))),
+                    _ => (None, None),
                 }
-            }),
+            }
+            Ok(None) => (None, None),
             Err(ResampleError::Cancelled) => return Err(ImageError::Cancelled),
             Err(error) => return Err(ImageError::Resample(error)),
         }
     } else {
-        None
+        (None, None)
     };
-    let mut temp_source: Option<(TempRgbFile, u32, u32, usize, usize)> = None;
+    let mut temp_source: Option<SourceScratch> = None;
     if can_stream {
         if let Some(directory) = scratch_dir {
-            match decode_jpeg_to_temp_file(source_jpeg, directory, scratch_rows) {
-                Ok((temp, width, height, row_start, row_count)) => {
-                    temp_source = Some((temp, width, height, row_start, row_count));
-                }
+            match decode_jpeg_to_temp_file(
+                source_jpeg,
+                directory,
+                scratch_rows,
+                scratch_columns,
+            ) {
+                Ok(scratch) => temp_source = Some(scratch),
                 Err(_) if cancelled() => return Err(ImageError::Cancelled),
                 Err(_) => {
                     // A scratch-file failure falls back to the established
@@ -1133,13 +1184,10 @@ fn render_jpeg_pixels_with_progress_context(
             }
         }
     }
-    let (width, height, decoded_source) = if let Some(
-        (_, storage_width, storage_height, _, _),
-    ) = temp_source.as_ref()
-    {
+    let (width, height, decoded_source) = if let Some(scratch) = temp_source.as_ref() {
         let (upright_width, upright_height) = upright_image_size(
-            *storage_width as usize,
-            *storage_height as usize,
+            scratch.width as usize,
+            scratch.height as usize,
             normalized_orientation,
         );
         (upright_width as u32, upright_height as u32, None)
@@ -1160,16 +1208,28 @@ fn render_jpeg_pixels_with_progress_context(
     }
     progress(0.15);
     let mut source = match (temp_source, decoded_source) {
-        (Some((temp, storage_width, storage_height, row_start, row_count)), _) =>
+        (Some(scratch), _) => {
+            let SourceScratch {
+                file,
+                width,
+                height,
+                row_start,
+                row_count,
+                column_start,
+                column_count,
+            } = scratch;
             LinearTileCache::from_file(
-            temp,
-            storage_width as usize,
-            storage_height as usize,
-            row_start,
-            row_count,
-            normalized_orientation,
-            icc.as_deref(),
-        )?,
+                file,
+                width as usize,
+                height as usize,
+                row_start,
+                row_count,
+                column_start,
+                column_count,
+                normalized_orientation,
+                icc.as_deref(),
+            )?
+        }
         (None, Some(decoded)) => LinearTileCache::new(decoded, icc.as_deref())?,
         (None, None) => unreachable!(),
     };
@@ -1824,13 +1884,20 @@ mod tests {
         let jpeg = encode_jpeg_v1(&source).unwrap();
         let expected = decode_upright_jpeg(&jpeg, 1).unwrap();
         let directory = scratch_test_dir("stream");
-        let (temp, width, height, row_start, row_count) =
-            decode_jpeg_to_temp_file(&jpeg, &directory, None).unwrap();
-        assert_eq!((width, height), (expected.width, expected.height));
-        assert_eq!((row_start, row_count), (0, height as usize));
-        assert_eq!(std::fs::read(&temp.path).unwrap(), expected.rgb);
-        let path = temp.path.clone();
-        drop(temp);
+        let scratch = decode_jpeg_to_temp_file(&jpeg, &directory, None, None).unwrap();
+        assert_eq!((scratch.width, scratch.height), (expected.width, expected.height));
+        assert_eq!(
+            (
+                scratch.row_start,
+                scratch.row_count,
+                scratch.column_start,
+                scratch.column_count
+            ),
+            (0, scratch.height as usize, 0, scratch.width as usize)
+        );
+        assert_eq!(std::fs::read(&scratch.file.path).unwrap(), expected.rgb);
+        let path = scratch.file.path.clone();
+        drop(scratch);
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&directory);
     }
@@ -1841,15 +1908,44 @@ mod tests {
         let jpeg = encode_jpeg_v1(&source).unwrap();
         let expected = decode_upright_jpeg(&jpeg, 1).unwrap();
         let directory = scratch_test_dir("row-crop");
-        let (temp, width, height, row_start, row_count) =
-            decode_jpeg_to_temp_file(&jpeg, &directory, Some((37, 101))).unwrap();
-        assert_eq!((width, height), (expected.width, expected.height));
-        assert_eq!((row_start, row_count), (37, 64));
-        let row_bytes = width as usize * 3;
-        let expected_rows = &expected.rgb[row_start * row_bytes..(row_start + row_count) * row_bytes];
-        assert_eq!(std::fs::read(&temp.path).unwrap(), expected_rows);
-        let path = temp.path.clone();
-        drop(temp);
+        let scratch =
+            decode_jpeg_to_temp_file(&jpeg, &directory, Some((37, 101)), None).unwrap();
+        assert_eq!((scratch.width, scratch.height), (expected.width, expected.height));
+        assert_eq!(
+            (scratch.row_start, scratch.row_count),
+            (37, 64)
+        );
+        let row_bytes = scratch.width as usize * 3;
+        let expected_rows =
+            &expected.rgb[scratch.row_start * row_bytes..(scratch.row_start + scratch.row_count) * row_bytes];
+        assert_eq!(std::fs::read(&scratch.file.path).unwrap(), expected_rows);
+        let path = scratch.file.path.clone();
+        drop(scratch);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn column_cropped_scratch_contains_only_the_requested_columns() {
+        let source = LinearImage::constant(320, 160, [0.2, 0.4, 0.6]);
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let expected = decode_upright_jpeg(&jpeg, 1).unwrap();
+        let directory = scratch_test_dir("column-crop");
+        let scratch =
+            decode_jpeg_to_temp_file(&jpeg, &directory, None, Some((41, 123))).unwrap();
+        assert_eq!((scratch.width, scratch.height), (expected.width, expected.height));
+        assert_eq!(
+            (scratch.column_start, scratch.column_count),
+            (41, 82)
+        );
+        let mut expected_columns = Vec::new();
+        for row in 0..scratch.height as usize {
+            let start = (row * scratch.width as usize + scratch.column_start) * 3;
+            expected_columns.extend_from_slice(&expected.rgb[start..start + scratch.column_count * 3]);
+        }
+        assert_eq!(std::fs::read(&scratch.file.path).unwrap(), expected_columns);
+        let path = scratch.file.path.clone();
+        drop(scratch);
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&directory);
     }
@@ -1899,14 +1995,15 @@ mod tests {
             let expected = decode_upright_jpeg(&jpeg, orientation).unwrap();
             let expected_linear = expected.to_linear_srgb();
             let directory = scratch_test_dir(&format!("orientation-{orientation}"));
-            let (temp, storage_width, storage_height, row_start, row_count) =
-                decode_jpeg_to_temp_file(&jpeg, &directory, None).unwrap();
+            let scratch = decode_jpeg_to_temp_file(&jpeg, &directory, None, None).unwrap();
             let mut cache = LinearTileCache::from_file(
-                temp,
-                storage_width as usize,
-                storage_height as usize,
-                row_start,
-                row_count,
+                scratch.file,
+                scratch.width as usize,
+                scratch.height as usize,
+                scratch.row_start,
+                scratch.row_count,
+                scratch.column_start,
+                scratch.column_count,
                 orientation,
                 None,
             )
@@ -1979,7 +2076,7 @@ mod tests {
     }
 
     #[test]
-    fn row_cropped_scratch_export_matches_in_memory_for_non_transposed_orientations() {
+    fn cropped_scratch_export_matches_in_memory_for_every_orientation() {
         let geometry = geometry_for(1536, 768);
         let view = View::from_euler(
             0.0,
@@ -2004,26 +2101,31 @@ mod tests {
             tile_end - tile_start < geometry.source_h as usize,
             "expected a partial scratch row range, got {tile_start}..{tile_end}"
         );
-        let mut source = LinearImage::new(1536, 768);
-        for y in 0..768 {
-            for x in 0..1536 {
-                source.pixels[y * 1536 + x] = [
-                    x as f32 / 1536.0,
-                    y as f32 / 768.0,
-                    ((x * 7 + y * 11) % 256) as f32 / 255.0,
-                ];
+        let make_jpeg = |width: usize, height: usize| {
+            let mut source = LinearImage::new(width, height);
+            for y in 0..height {
+                for x in 0..width {
+                    source.pixels[y * width + x] = [
+                        x as f32 / width as f32,
+                        y as f32 / height as f32,
+                        ((x * 7 + y * 11) % 256) as f32 / 255.0,
+                    ];
+                }
             }
-        }
-        let jpeg = encode_jpeg_v1(&source).unwrap();
-        for orientation in 1..=4 {
+            encode_jpeg_v1(&source).unwrap()
+        };
+        let landscape = make_jpeg(1536, 768);
+        let portrait = make_jpeg(768, 1536);
+        for orientation in 1..=8 {
+            let jpeg = if orientation <= 4 { &landscape } else { &portrait };
             let mut oriented = geometry.clone();
             oriented.exif_orientation = orientation;
-            let baseline = export_jpeg(&oriented, &view, &jpeg).unwrap();
+            let baseline = export_jpeg(&oriented, &view, jpeg).unwrap();
             let directory = scratch_test_dir(&format!("cropped-export-{orientation}"));
             let scratch = export_jpeg_with_progress_scratch(
                 &oriented,
                 &view,
-                &jpeg,
+                jpeg,
                 Some(&directory),
                 &mut |_| {},
                 &|| false,
