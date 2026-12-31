@@ -1,5 +1,6 @@
 package com.aio.un360
 
+import android.content.ClipData
 import android.content.Intent
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -37,9 +38,14 @@ class MainActivity : FlutterActivity() {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "image/jpeg"
                     putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newUri(contentResolver, "Un-360 export", uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                startActivity(Intent.createChooser(send, "Share flattened JPEG"))
+                startActivity(
+                    Intent.createChooser(send, "Share flattened JPEG").apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    },
+                )
                 result.success(true)
             } catch (error: Exception) {
                 result.error(
