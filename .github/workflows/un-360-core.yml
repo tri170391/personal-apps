@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   core:
-    name: Format and test Rust core
+    name: Test Rust core
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

@@ -406,11 +406,11 @@ mod tests {
         let mut attrs = base_attrs();
         attrs[1].1 = "16000";
         attrs[2].1 = "8000";
-        attrs[3].1 = "8000";
-        attrs[4].1 = "4000";
+        attrs[3].1 = "16000";
+        attrs[4].1 = "8000";
         let geometry = parse_gpano_xml(&xmp_with_attrs(&attrs), 4000, 2000, 1).unwrap();
-        assert_eq!(geometry.full_w, 8000.0);
-        assert_eq!(geometry.full_h, 4000.0);
+        assert_eq!(geometry.full_w, 4000.0);
+        assert_eq!(geometry.full_h, 2000.0);
         assert_eq!(geometry.crop_w, 4000.0);
         assert_eq!(geometry.crop_h, 2000.0);
         assert!(geometry.wraps_longitude);
