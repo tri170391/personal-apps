@@ -1,0 +1,281 @@
+//! JPEG decode/encode wrappers and the sRGB linear-light working-space
+//! conversion used by the preview and export paths.
+
+use thiserror::Error;
+
+use crate::gpano::PanoGeometry;
+use crate::resample::{render_ewa, ResampleError};
+use crate::view::View;
+use crate::LinearImage;
+
+#[derive(Debug, Error)]
+pub enum ImageError {
+    #[error("JPEG decode failed: {0}")]
+    Decode(String),
+    #[error("JPEG encode failed: {0}")]
+    Encode(String),
+    #[error("unsupported decoded pixel format")]
+    UnsupportedPixelFormat,
+    #[error("unsupported EXIF orientation {0}")]
+    UnsupportedOrientation(u16),
+    #[error("decoded image is {actual_w}x{actual_h}, expected {expected_w}x{expected_h}")]
+    DimensionMismatch {
+        actual_w: u32,
+        actual_h: u32,
+        expected_w: u32,
+        expected_h: u32,
+    },
+    #[error("image dimension exceeds the JPEG encoder limit")]
+    DimensionTooLarge,
+    #[error(transparent)]
+    Resample(#[from] ResampleError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+}
+
+/// Decode an 8-bit JPEG and apply EXIF Orientation so the result is upright.
+pub fn decode_upright_jpeg(bytes: &[u8], orientation: u16) -> Result<DecodedImage, ImageError> {
+    let mut decoder = jpeg_decoder::Decoder::new(bytes);
+    let pixels = decoder
+        .decode()
+        .map_err(|error| ImageError::Decode(error.to_string()))?;
+    let info = decoder
+        .info()
+        .ok_or_else(|| ImageError::Decode("missing image info".into()))?;
+    let width = info.width as u32;
+    let height = info.height as u32;
+    let rgb = match info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => {
+            if pixels.len() != width as usize * height as usize * 3 {
+                return Err(ImageError::UnsupportedPixelFormat);
+            }
+            pixels
+        }
+        jpeg_decoder::PixelFormat::L8 => {
+            if pixels.len() != width as usize * height as usize {
+                return Err(ImageError::UnsupportedPixelFormat);
+            }
+            let mut rgb = Vec::with_capacity(pixels.len() * 3);
+            for value in pixels {
+                rgb.extend_from_slice(&[value, value, value]);
+            }
+            rgb
+        }
+        _ => return Err(ImageError::UnsupportedPixelFormat),
+    };
+    apply_orientation(DecodedImage { width, height, rgb }, orientation)
+}
+
+fn apply_orientation(mut image: DecodedImage, orientation: u16) -> Result<DecodedImage, ImageError> {
+    let orientation = if orientation == 0 { 1 } else { orientation };
+    if orientation == 1 {
+        return Ok(image);
+    }
+    if !(2..=8).contains(&orientation) {
+        return Err(ImageError::UnsupportedOrientation(orientation));
+    }
+    let source_width = image.width as usize;
+    let source_height = image.height as usize;
+    let transpose = orientation >= 5;
+    let out_width = if transpose { source_height } else { source_width };
+    let out_height = if transpose { source_width } else { source_height };
+    let mut oriented = vec![0u8; image.rgb.len()];
+    for y in 0..source_height {
+        for x in 0..source_width {
+            let (new_x, new_y) = match orientation {
+                2 => (source_width - 1 - x, y),
+                3 => (source_width - 1 - x, source_height - 1 - y),
+                4 => (x, source_height - 1 - y),
+                5 => (y, x),
+                6 => (source_height - 1 - y, x),
+                7 => (source_height - 1 - y, source_width - 1 - x),
+                8 => (y, source_width - 1 - x),
+                _ => unreachable!(),
+            };
+            let source = (y * source_width + x) * 3;
+            let target = (new_y * out_width + new_x) * 3;
+            oriented[target..target + 3].copy_from_slice(&image.rgb[source..source + 3]);
+        }
+    }
+    image.width = out_width as u32;
+    image.height = out_height as u32;
+    image.rgb = oriented;
+    Ok(image)
+}
+
+impl DecodedImage {
+    /// Convert 8-bit sRGB pixels to linear-light float32.
+    pub fn to_linear_srgb(&self) -> LinearImage {
+        let lut = srgb_lut();
+        let mut image = LinearImage::new(self.width as usize, self.height as usize);
+        for (index, rgb) in self.rgb.chunks_exact(3).enumerate() {
+            image.pixels[index] = [
+                lut[rgb[0] as usize],
+                lut[rgb[1] as usize],
+                lut[rgb[2] as usize],
+            ];
+        }
+        image
+    }
+}
+
+fn srgb_lut() -> [f32; 256] {
+    let mut lut = [0.0_f32; 256];
+    for (index, entry) in lut.iter_mut().enumerate() {
+        let value = index as f64 / 255.0;
+        let linear = if value <= 0.040_45 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        };
+        *entry = linear as f32;
+    }
+    lut
+}
+
+fn linear_to_srgb8(value: f32) -> u8 {
+    let value = value.clamp(0.0, 1.0) as f64;
+    let encoded = if value <= 0.003_130_8 {
+        12.92 * value
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Encode linear sRGB pixels as JPEG quality 95, 4:4:4, optimised Huffman.
+pub fn encode_jpeg_v1(image: &LinearImage) -> Result<Vec<u8>, ImageError> {
+    let width = u16::try_from(image.width).map_err(|_| ImageError::DimensionTooLarge)?;
+    let height = u16::try_from(image.height).map_err(|_| ImageError::DimensionTooLarge)?;
+    let mut rgb = Vec::with_capacity(image.width * image.height * 3);
+    for pixel in &image.pixels {
+        rgb.push(linear_to_srgb8(pixel[0]));
+        rgb.push(linear_to_srgb8(pixel[1]));
+        rgb.push(linear_to_srgb8(pixel[2]));
+    }
+    let mut output = Vec::new();
+    let mut encoder = jpeg_encoder::Encoder::new(&mut output, 95);
+    encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
+    encoder.set_optimized_huffman_tables(true);
+    encoder
+        .encode(
+            &rgb,
+            width,
+            height,
+            jpeg_encoder::ColorType::Rgb,
+        )
+        .map_err(|error| ImageError::Encode(error.to_string()))?;
+    Ok(output)
+}
+
+/// Decode, EWA-resample and encode the projected view. This pixel pipeline
+/// does not yet rewrite metadata; the GPano-stripping wrapper is a separate
+/// export step.
+pub fn render_jpeg_pixels(
+    geometry: &PanoGeometry,
+    view: &View,
+    source_jpeg: &[u8],
+) -> Result<Vec<u8>, ImageError> {
+    let decoded = decode_upright_jpeg(source_jpeg, geometry.exif_orientation)?;
+    if decoded.width != geometry.source_w || decoded.height != geometry.source_h {
+        return Err(ImageError::DimensionMismatch {
+            actual_w: decoded.width,
+            actual_h: decoded.height,
+            expected_w: geometry.source_w,
+            expected_h: geometry.source_h,
+        });
+    }
+    let linear = decoded.to_linear_srgb();
+    let output = render_ewa(geometry, view, &linear)?;
+    encode_jpeg_v1(&output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpano::{PanoGeometry, Pose, ValidationState};
+    use crate::view::Aspect;
+
+    fn source_pixel(image: &DecodedImage, x: usize, y: usize) -> [u8; 3] {
+        let index = (y * image.width as usize + x) * 3;
+        [image.rgb[index], image.rgb[index + 1], image.rgb[index + 2]]
+    }
+
+    fn geometry_for(width: u32, height: u32) -> PanoGeometry {
+        PanoGeometry {
+            full_w: width as f64,
+            full_h: height as f64,
+            crop_w: width as f64,
+            crop_h: height as f64,
+            left: 0.0,
+            top: 0.0,
+            source_w: width,
+            source_h: height,
+            wraps_longitude: true,
+            exif_orientation: 1,
+            pose: Pose::default(),
+            use_panorama_viewer: Some(true),
+            warnings: Vec::new(),
+            state: ValidationState::Ok,
+        }
+    }
+
+    #[test]
+    fn orientation_six_rotates_clockwise() {
+        let rgb = vec![
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+        ];
+        let image = DecodedImage {
+            width: 2,
+            height: 3,
+            rgb,
+        };
+        let rotated = apply_orientation(image, 6).unwrap();
+        assert_eq!((rotated.width, rotated.height), (3, 2));
+        assert_eq!(source_pixel(&rotated, 2, 0), [1, 2, 3]);
+        assert_eq!(source_pixel(&rotated, 2, 1), [4, 5, 6]);
+        assert_eq!(source_pixel(&rotated, 0, 0), [13, 14, 15]);
+    }
+
+    #[test]
+    fn orientation_two_mirrors_horizontally() {
+        let image = DecodedImage {
+            width: 2,
+            height: 1,
+            rgb: vec![1, 2, 3, 4, 5, 6],
+        };
+        let mirrored = apply_orientation(image, 2).unwrap();
+        assert_eq!(source_pixel(&mirrored, 0, 0), [4, 5, 6]);
+        assert_eq!(source_pixel(&mirrored, 1, 0), [1, 2, 3]);
+    }
+
+    #[test]
+    fn jpeg_round_trip_preserves_constant_srgb() {
+        let linear = LinearImage::constant(64, 32, [0.2, 0.5, 0.8]);
+        let jpeg = encode_jpeg_v1(&linear).unwrap();
+        let decoded = decode_upright_jpeg(&jpeg, 1).unwrap();
+        assert_eq!((decoded.width, decoded.height), (64, 32));
+        for pixel in decoded.to_linear_srgb().pixels {
+            assert!((pixel[0] - 0.2).abs() < 0.02);
+            assert!((pixel[1] - 0.5).abs() < 0.02);
+            assert!((pixel[2] - 0.8).abs() < 0.02);
+        }
+    }
+
+    #[test]
+    fn full_pixel_pipeline_runs_end_to_end() {
+        let geometry = geometry_for(320, 160);
+        let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+        let plan = geometry.plan_output(&view).expect("plan");
+        let source = LinearImage::constant(320, 160, [0.2, 0.5, 0.8]);
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let output = render_jpeg_pixels(&geometry, &view, &jpeg).unwrap();
+        let decoded = decode_upright_jpeg(&output, 1).unwrap();
+        assert_eq!((decoded.width, decoded.height), (plan.width, plan.height));
+    }
+}

@@ -13,3 +13,5 @@ crate-type = ["rlib", "staticlib"]
 [dependencies]
 roxmltree = "0.20"
 thiserror = "2"
+jpeg-decoder = "0.3"
+jpeg-encoder = "0.7"

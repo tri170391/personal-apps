@@ -5,12 +5,16 @@
 //! no UI dependencies and can be compiled for Android arm64.
 
 pub mod gpano;
+pub mod imageio;
 pub mod jpeg;
 pub mod resample;
 pub mod view;
 
 pub use gpano::{GeometryError, PanoGeometry, Pose, SourceError, ValidationState};
 pub use jpeg::{probe_jpeg, JpegError, JpegProbe};
+pub use imageio::{
+    decode_upright_jpeg, encode_jpeg_v1, render_jpeg_pixels, DecodedImage, ImageError,
+};
 pub use resample::{
     ewa_lanczos_sharp_weight, jinc, render_ewa, EWA_LANCZOS_SHARP_BLUR,
     EWA_LANCZOS_SHARP_SUPPORT, JINC_FIRST_ZERO, JINC_THIRD_ZERO, LinearImage,
