@@ -114,6 +114,46 @@ fn decode_jpeg_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), ImageError> {
     }
 }
 
+fn decode_scaled_upright_jpeg(
+    bytes: &[u8],
+    orientation: u16,
+    scale_num: u8,
+) -> Result<DecodedImage, ImageError> {
+    let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut decoder =
+            mozjpeg::Decompress::new_mem(bytes).map_err(|e| ImageError::Decode(e.to_string()))?;
+        decoder.dct_method(mozjpeg::DctMethod::IntegerSlow);
+        decoder.scale(scale_num);
+        let mut started = decoder.rgb().map_err(|e| ImageError::Decode(e.to_string()))?;
+        let width = started.width() as u32;
+        let height = started.height() as u32;
+        let rgb = started
+            .read_scanlines::<u8>()
+            .map_err(|e| ImageError::Decode(e.to_string()))?;
+        started
+            .finish()
+            .map_err(|e| ImageError::Decode(e.to_string()))?;
+        Ok::<_, ImageError>((width, height, rgb))
+    }));
+    match decoded {
+        Ok(Ok((width, height, rgb))) => {
+            if rgb.len() != width as usize * height as usize * 3 {
+                return Err(ImageError::UnsupportedPixelFormat);
+            }
+            apply_orientation(
+                DecodedImage {
+                    width,
+                    height,
+                    rgb,
+                },
+                orientation,
+            )
+        }
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err(ImageError::Decode("the JPEG decoder aborted".into())),
+    }
+}
+
 fn validate_decode_dimensions(width: u32, height: u32) -> Result<(), ImageError> {
     if width as u64 * height as u64 > MAX_DECODE_PIXELS {
         return Err(ImageError::SourceTooLarge {
@@ -1168,8 +1208,18 @@ pub fn decode_preview_rgba(
     if max_edge == 0 {
         return Err(ImageError::InvalidPreviewMaxEdge);
     }
-    let icc = probe_jpeg(bytes)?.icc_profile;
-    let source = decode_upright_jpeg(bytes, orientation)?;
+    let probe = probe_jpeg(bytes)?;
+    validate_decode_dimensions(probe.width, probe.height)?;
+    let source_long_edge = probe.width.max(probe.height);
+    let scale_num = if source_long_edge <= max_edge {
+        8
+    } else {
+        let needed = (u64::from(max_edge) * 8 + u64::from(source_long_edge) - 1)
+            / u64::from(source_long_edge);
+        needed.clamp(1, 8) as u8
+    };
+    let icc = probe.icc_profile;
+    let source = decode_scaled_upright_jpeg(bytes, orientation, scale_num)?;
     let source = source.to_srgb8_managed(icc.as_deref())?;
     let source_w = source.width as usize;
     let source_h = source.height as usize;
@@ -1481,6 +1531,14 @@ mod tests {
         let jpeg = encode_jpeg_v1(&source).unwrap();
         let preview = decode_preview_rgba(&jpeg, 1, 4096).unwrap();
         assert_eq!((preview.width, preview.height), (64, 32));
+    }
+
+    #[test]
+    fn preview_uses_scaled_decode_and_preserves_orientation() {
+        let source = LinearImage::constant(128, 64, [0.2, 0.5, 0.8]);
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let preview = decode_preview_rgba(&jpeg, 6, 32).unwrap();
+        assert_eq!((preview.width, preview.height), (16, 32));
     }
 
     #[test]
