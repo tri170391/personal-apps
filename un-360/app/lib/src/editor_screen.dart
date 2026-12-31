@@ -849,7 +849,7 @@ class _EditorScreenState extends State<EditorScreen> {
     int? jobId;
     try {
       final directory = await getTemporaryDirectory();
-      await _sweepStaleExports(directory);
+      await _sweepStaleTempFiles(directory);
       tempPath =
           '${directory.path}${Platform.pathSeparator}un360-export-${DateTime.now().microsecondsSinceEpoch}.jpg';
       final started = editorExportStart(
@@ -1126,9 +1126,8 @@ class _EditorScreenState extends State<EditorScreen> {
     await _export();
   }
 
-  Future<void> _sweepStaleExports(Directory directory) async {
+  Future<void> _sweepStaleTempFiles(Directory directory) async {
     try {
-      final now = DateTime.now();
       await for (final entity in directory.list()) {
         if (entity is! File) continue;
         final name = entity.path.split(Platform.pathSeparator).last;
@@ -1136,11 +1135,11 @@ class _EditorScreenState extends State<EditorScreen> {
             name.startsWith('un360-export-') && name.endsWith('.jpg');
         final isPart =
             name.startsWith('.un360-export-') && name.endsWith('.jpg.part');
-        if (!isExport && !isPart) continue;
-        if (now.difference(await entity.lastModified()) <
-            const Duration(hours: 24)) {
-          continue;
-        }
+        final isSourceScratch =
+            name.startsWith('un360-source-') && name.endsWith('.rgb');
+        if (!isExport && !isPart && !isSourceScratch) continue;
+        // No share chooser is used and only one export can run, so every
+        // matching file is leftover from an earlier run or failed export.
         try {
           await entity.delete();
         } catch (_) {
