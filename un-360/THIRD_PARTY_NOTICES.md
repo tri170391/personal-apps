@@ -13,12 +13,17 @@ bridge. The main components are:
   LittleCMS is copyright Marti Maria Saguer. It is built as a static library
   and used for ICC transforms. See
   [THIRD_PARTY_LICENSES/LittleCMS-LICENSE.txt](THIRD_PARTY_LICENSES/LittleCMS-LICENSE.txt).
-- `jpeg-decoder` 0.3.2 — MIT OR Apache-2.0.
-- `jpeg-encoder` 0.7.1 — (MIT OR Apache-2.0) AND IJG. Its fdct code is
-  derived from the Independent JPEG Group's software, so the release
-  documentation includes the acknowledgment required by the IJG terms:
-  **"This software is based in part on the work of the Independent JPEG
-  Group."** See
+- **MozJPEG/libjpeg-turbo** via the `mozjpeg` 0.10.13 and `mozjpeg-sys` 2.2.3
+  crates — the wrapper is IJG and the sys crate is `IJG AND Zlib AND BSD-3-Clause`. It is
+  statically built and used for full-resolution JPEG decode and encode. The
+  required acknowledgment is: **"This software is based in part on the
+  work of the Independent JPEG Group."** See
+  [THIRD_PARTY_LICENSES/MozJPEG-LICENSE.txt](THIRD_PARTY_LICENSES/MozJPEG-LICENSE.txt)
+  and [THIRD_PARTY_LICENSES/Zlib-LICENSE.txt](THIRD_PARTY_LICENSES/Zlib-LICENSE.txt).
+- `jpeg-encoder` 0.7.1 — (MIT OR Apache-2.0) AND IJG. This is a
+  development-only dependency used to build synthetic JPEG fixtures; it is
+  not part of the release app. Its fdct code is derived from the
+  Independent JPEG Group's software. See
   [THIRD_PARTY_LICENSES/IJG-LICENSE.txt](THIRD_PARTY_LICENSES/IJG-LICENSE.txt).
 - `roxmltree` 0.20.0 — MIT OR Apache-2.0.
 - `thiserror` 2.0.28 — MIT OR Apache-2.0.
@@ -26,8 +31,9 @@ bridge. The main components are:
 - The complete Cargo.lock-pinned dependency list, including transitive and
   build-time crates, is in
   [THIRD_PARTY_LICENSES/rust-dependencies.md](THIRD_PARTY_LICENSES/rust-dependencies.md).
-  Copies of the standard MIT, Apache-2.0 and Unicode DFS licence texts, and
-  the IJG licence, are in the same directory.
+  Copies of the standard MIT, Apache-2.0 and Unicode DFS licence texts, plus
+  the IJG, MozJPEG, Zlib and LittleCMS licence files, are in the same
+  directory.
 
 The versions above were read from `un-360/app/rust/Cargo.lock` on
 2026-12-31. When updating a crate, re-check its upstream licence and update
