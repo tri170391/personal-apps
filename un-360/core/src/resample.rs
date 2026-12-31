@@ -355,9 +355,9 @@ struct PixelMapping {
 /// Conservative upright source rectangle touched by the base-resolution EWA
 /// samples, returned as inclusive `(min_x, max_x, min_y, max_y)`. Returns
 /// `None` when any output pixel would select a prefilter level (whose tile
-/// bands can extend beyond the base footprint), when a sample cannot be
-/// mapped, or when wrapped x samples cross the longitude seam (a single
-/// rectangle cannot represent both ends). Callers then keep the full source.
+/// bands can extend beyond the base footprint) or when a sample cannot be
+/// mapped. If wrapped x samples cross the longitude seam, x is conservatively
+/// expanded to the full source width while y cropping is still retained.
 pub(crate) fn needed_source_rect(
     geometry: &PanoGeometry,
     view: &View,
@@ -371,6 +371,7 @@ pub(crate) fn needed_source_rect(
     }
     let orientation = view.orientation.to_mat3();
     let support = EWA_LANCZOS_SHARP_SUPPORT;
+    let mut full_width_x = false;
     let mut min_x = usize::MAX;
     let mut min_y = usize::MAX;
     let mut max_x = 0usize;
@@ -398,23 +399,30 @@ pub(crate) fn needed_source_rect(
             let last_x = (mapping.point.x + extent_x - 0.5).ceil() as i64;
             if geometry.wraps_longitude {
                 if first_x < 0 || last_x >= source_width as i64 {
-                    return Ok(None);
+                    full_width_x = true;
+                } else {
+                    min_x = min_x.min(first_x.max(0) as usize);
+                    max_x = max_x.max(last_x.min(source_width as i64 - 1) as usize);
                 }
             } else {
                 if last_x < 0 || first_x >= source_width as i64 {
                     return Ok(None);
                 }
+                min_x = min_x.min(first_x.max(0) as usize);
+                max_x = max_x.max(last_x.min(source_width as i64 - 1) as usize);
             }
             let first = (mapping.point.y - extent_y - 0.5).floor() as i64;
             let last = (mapping.point.y + extent_y - 0.5).ceil() as i64;
             if last < 0 || first >= source_height as i64 {
                 return Ok(None);
             }
-            min_x = min_x.min(first_x.max(0) as usize);
-            max_x = max_x.max(last_x.min(source_width as i64 - 1) as usize);
             min_y = min_y.min(first.max(0) as usize);
             max_y = max_y.max(last.min(source_height as i64 - 1) as usize);
         }
+    }
+    if full_width_x {
+        min_x = 0;
+        max_x = source_width - 1;
     }
     Ok(Some((min_x, max_x, min_y, max_y)))
 }

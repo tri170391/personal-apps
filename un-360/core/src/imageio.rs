@@ -2129,6 +2129,27 @@ mod tests {
             y_end - y_start < geometry.source_h as usize,
             "expected a partial scratch y range, got {y_start}..{y_end}"
         );
+        let seam_view = View::from_euler(
+            std::f64::consts::PI,
+            20.0_f64.to_radians(),
+            0.0,
+            30.0_f64.to_radians(),
+            Aspect::R16x9,
+        );
+        let seam_plan = geometry.plan_output(&seam_view).unwrap();
+        let (seam_min_x, seam_max_x, seam_min_y, seam_max_y) =
+            crate::resample::needed_source_rect(&geometry, &seam_view, &seam_plan, &|| false)
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            (seam_min_x, seam_max_x),
+            (0, geometry.source_w as usize - 1),
+            "a wrapped seam view must keep the full source width"
+        );
+        assert!(
+            seam_max_y - seam_min_y + 1 < geometry.source_h as usize,
+            "a wrapped seam view must still crop source rows"
+        );
         let make_jpeg = |width: usize, height: usize| {
             let mut source = LinearImage::new(width, height);
             for y in 0..height {
