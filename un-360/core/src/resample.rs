@@ -70,14 +70,20 @@ pub(crate) trait LinearSource {
     fn height(&self) -> usize;
     fn sample(&mut self, x: usize, y: usize) -> Result<[f32; 3], String>;
 
-    /// Optional single prefilter level, expressed as area averages of the
-    /// full-resolution linear source. The reference LinearImage path has none.
-    fn prefilter_level(&self) -> Option<PrefilterLevel> {
-        None
+    /// Optional prefilter levels, expressed as area averages of the
+    /// full-resolution linear source, in increasing coarseness. The reference
+    /// LinearImage path has none.
+    fn prefilter_levels(&self) -> Vec<PrefilterLevel> {
+        Vec::new()
     }
 
-    fn sample_prefilter(&mut self, x: usize, y: usize) -> Result<[f32; 3], String> {
-        Err(format!("no prefilter sample at ({x}, {y})"))
+    fn sample_prefilter(
+        &mut self,
+        level: usize,
+        x: usize,
+        y: usize,
+    ) -> Result<[f32; 3], String> {
+        Err(format!("no prefilter level {level} sample at ({x}, {y})"))
     }
 }
 
@@ -220,7 +226,7 @@ where
     }
     let orientation = view.orientation.to_mat3();
     let support = EWA_LANCZOS_SHARP_SUPPORT;
-    let prefilter_level = source.prefilter_level();
+    let prefilter_levels = source.prefilter_levels();
     let mut row = vec![[0.0_f32; 3]; plan.width as usize];
 
     for output_y in 0..plan.height {
@@ -247,12 +253,22 @@ where
             }
             let base_extent_x = support * (j00 * j00 + j01 * j01).sqrt();
             let base_extent_y = support * (j10 * j10 + j11 * j11).sqrt();
-            let use_prefilter = prefilter_level.is_some()
-                && base_extent_x.max(base_extent_y) > PREFILTER_SUPPORT_THRESHOLD;
+            let mut selected_level = None;
+            if base_extent_x.max(base_extent_y) > PREFILTER_SUPPORT_THRESHOLD {
+                for (index, level) in prefilter_levels.iter().enumerate() {
+                    selected_level = Some((index, *level));
+                    let level_extent = (base_extent_x / level.scale_x)
+                        .max(base_extent_y / level.scale_y);
+                    if level_extent <= PREFILTER_SUPPORT_THRESHOLD {
+                        break;
+                    }
+                }
+            }
+            let use_prefilter = selected_level.is_some();
             let mut point_x = mapping.point.x;
             let mut point_y = mapping.point.y;
             let (active_width, active_height) = if use_prefilter {
-                let level = prefilter_level.expect("checked above");
+                let (_, level) = selected_level.expect("checked above");
                 point_x /= level.scale_x;
                 point_y /= level.scale_y;
                 j00 /= level.scale_x;
@@ -300,7 +316,8 @@ where
                         continue;
                     }
                     let sample = if use_prefilter {
-                        source.sample_prefilter(wrapped_x as usize, source_y as usize)
+                        let level = selected_level.expect("checked above").0;
+                        source.sample_prefilter(level, wrapped_x as usize, source_y as usize)
                     } else {
                         source.sample(wrapped_x as usize, source_y as usize)
                     }
