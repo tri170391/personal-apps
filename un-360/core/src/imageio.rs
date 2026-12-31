@@ -219,7 +219,7 @@ impl LinearTileCache {
             width,
             height,
             converter,
-            tiles: vec![None; tiles_x * tiles_y],
+            tiles: (0..tiles_x * tiles_y).map(|_| None).collect(),
             tiles_x,
             tile_count: 0,
             capacity: (LINEAR_TILE_CACHE_BYTES / LINEAR_TILE_BYTES).max(1),
