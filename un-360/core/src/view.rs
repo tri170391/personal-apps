@@ -647,7 +647,7 @@ mod tests {
     }
 
     #[test]
-    fn 35mm_focal_and_hfov_round_trip() {
+    fn focal_35mm_and_hfov_round_trip() {
         for aspect in Aspect::ALL {
             let focal = 24.0;
             let hfov = hfov_from_35mm_equiv(focal, aspect).unwrap();
