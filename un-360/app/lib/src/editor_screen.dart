@@ -930,6 +930,34 @@ class _EditorScreenState extends State<EditorScreen> {
         final suggestedName = editorSuggestedFilename(
           sessionId: widget.sessionId,
         );
+        final sourcePixels =
+            widget.summary.sourceW * widget.summary.sourceH;
+        final outputPixels = _state.outputW * _state.outputH;
+        final sourceBytes = sourcePixels * 3;
+        final outputBytes = outputPixels * 3;
+        final streamingSource = widget.summary.exifOrientation <= 1;
+        const maxTileCacheBytes = (64 + 32) * 1024 * 1024;
+        const maxBandBytes = 16 * 1024 * 1024;
+        const maxPixels = 100000000;
+        const nearLimitPixels = 80000000;
+        final workingBytes = maxTileCacheBytes +
+            maxBandBytes +
+            (streamingSource ? 0 : sourceBytes);
+        final sourceOver = sourcePixels > maxPixels;
+        final outputOver = outputPixels > maxPixels;
+        final nearLimit = !sourceOver &&
+            !outputOver &&
+            (sourcePixels >= nearLimitPixels ||
+                outputPixels >= nearLimitPixels);
+        final overLimit = sourceOver || outputOver;
+        final String? resourceWarning = sourceOver
+            ? 'The source exceeds the 100 MP sanity limit and will be rejected.'
+            : outputOver
+                ? 'The output exceeds the 100 MP sanity limit; adjust the view before exporting.'
+                : nearLimit
+                    ? 'This export is near the fixed 100 MP sanity limit; it may need substantial time and resources.'
+                    : null;
+        final canStartExport = _state.canExport && !overLimit;
         return SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
@@ -982,6 +1010,85 @@ class _EditorScreenState extends State<EditorScreen> {
                       'Filename',
                       suggestedName.isEmpty ? 'un-360.jpg' : suggestedName,
                     ),
+                    const SizedBox(height: 14),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: scheme.outlineVariant.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Resource estimate',
+                            style: textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          _infoRow(
+                            scheme,
+                            textTheme,
+                            'Output raw volume',
+                            '${_formatMegapixels(outputPixels)} MP · ${_formatMegabytes(outputBytes)}',
+                          ),
+                          _infoRow(
+                            scheme,
+                            textTheme,
+                            'Source raw volume',
+                            '${_formatMegapixels(sourcePixels)} MP · ${_formatMegabytes(sourceBytes)}',
+                          ),
+                          _infoRow(
+                            scheme,
+                            textTheme,
+                            'Working memory',
+                            'up to ~${_formatMegabytes(workingBytes)}',
+                          ),
+                          _infoRow(
+                            scheme,
+                            textTheme,
+                            'Source scratch',
+                            streamingSource
+                                ? 'up to ~${_formatMegabytes(sourceBytes)} on disk'
+                                : 'not used; source held in RAM',
+                          ),
+                          if (resourceWarning != null) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: overLimit
+                                    ? scheme.errorContainer
+                                    : scheme.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                resourceWarning,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: overLimit
+                                      ? scheme.onErrorContainer
+                                      : scheme.onSurface,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 8),
+                          Text(
+                            'Approximate working data only; excludes the compressed source, JPEG encoder buffers and UI. Output is streamed, so its raw size is a volume estimate, not a retained buffer. Sources and outputs above 100 MP are refused by a fixed sanity limit, not a device-memory check. If a scratch file cannot be created, export falls back to holding the source in RAM.',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                     const SizedBox(height: 12),
                     Text(
                       'GPano XMP is removed and EXIF Orientation is set to upright. Ordinary EXIF, GPS, other XMP, IPTC and comments are retained. The source file is never modified.',
@@ -1002,7 +1109,9 @@ class _EditorScreenState extends State<EditorScreen> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: FilledButton(
-                            onPressed: () => Navigator.of(sheetContext).pop(true),
+                            onPressed: canStartExport
+                                ? () => Navigator.of(sheetContext).pop(true)
+                                : null,
                             child: const Text('Export'),
                           ),
                         ),
@@ -1059,6 +1168,19 @@ class _EditorScreenState extends State<EditorScreen> {
 
   String _formatFocal(double value) {
     return value >= 10 ? value.toStringAsFixed(0) : value.toStringAsFixed(1);
+  }
+
+  String _formatMegapixels(int pixels) {
+    final megapixels = pixels / 1000000.0;
+    if (megapixels >= 100) return megapixels.toStringAsFixed(0);
+    if (megapixels >= 10) return megapixels.toStringAsFixed(1);
+    return megapixels.toStringAsFixed(2);
+  }
+
+  String _formatMegabytes(int bytes) {
+    final megabytes = bytes / 1000000.0;
+    if (megabytes >= 100) return '${megabytes.toStringAsFixed(0)} MB';
+    return '${megabytes.toStringAsFixed(1)} MB';
   }
 
   String _signedDegrees(double value) {
