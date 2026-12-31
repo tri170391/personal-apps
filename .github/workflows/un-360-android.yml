@@ -92,18 +92,18 @@ jobs:
           UN360_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           UN360_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           UN360_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: flutter build apk --release --target-platform android-arm64 --split-per-abi
+        run: flutter build apk --release --target-platform android-arm64
 
       - name: Verify APK and restrict contents to arm64
         working-directory: un-360/app
         run: |
           set -euo pipefail
-          apk="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          apk="build/app/outputs/flutter-apk/app-release.apk"
           test -f "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
           python3 - <<'PY'
           import zipfile
-          path = 'build/app/outputs/flutter-apk/app-arm64-v8a-release.apk'
+          path = 'build/app/outputs/flutter-apk/app-release.apk'
           with zipfile.ZipFile(path) as archive:
               libraries = [name for name in archive.namelist() if name.startswith('lib/') and name.endswith('.so')]
           abis = sorted({name.split('/')[1] for name in libraries})
