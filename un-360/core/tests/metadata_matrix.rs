@@ -1,8 +1,9 @@
 use un360_core::gpano::GPANO_NAMESPACE;
 use un360_core::{
-    decode_preview_rgba, export_jpeg, probe_jpeg, Aspect, GeometryError, PanoGeometry, SourceError,
-    View,
+    decode_preview_rgba, export_jpeg, probe_jpeg, rgb8_to_srgb8, Aspect, GeometryError,
+    PanoGeometry, SourceError, View,
 };
+use lcms2::{CIExyY, CIExyYTRIPLE, ToneCurve};
 
 fn encode_plain(width: u16, height: u16) -> Vec<u8> {
     let pixels = width as usize * height as usize;
@@ -16,6 +17,70 @@ fn encode_plain(width: u16, height: u16) -> Vec<u8> {
         .encode(&rgb, width, height, jpeg_encoder::ColorType::Rgb)
         .expect("encode plain JPEG");
     bytes
+}
+
+fn encode_solid_with_icc(
+    width: u16,
+    height: u16,
+    pixel: [u8; 3],
+    icc: &[u8],
+) -> Vec<u8> {
+    let pixels = width as usize * height as usize;
+    let mut rgb = Vec::with_capacity(pixels * 3);
+    for _ in 0..pixels {
+        rgb.extend_from_slice(&pixel);
+    }
+    let mut bytes = Vec::new();
+    let mut encoder = jpeg_encoder::Encoder::new(&mut bytes, 95);
+    encoder
+        .add_icc_profile(icc)
+        .expect("embed the synthetic Adobe RGB ICC profile");
+    encoder
+        .encode(&rgb, width, height, jpeg_encoder::ColorType::Rgb)
+        .expect("encode JPEG with ICC");
+    bytes
+}
+
+fn synthetic_adobe_rgb_icc() -> Vec<u8> {
+    let white = CIExyY {
+        x: 0.3127,
+        y: 0.3290,
+        Y: 1.0,
+    };
+    let primaries = CIExyYTRIPLE {
+        Red: CIExyY {
+            x: 0.6400,
+            y: 0.3300,
+            Y: 1.0,
+        },
+        Green: CIExyY {
+            x: 0.2100,
+            y: 0.7100,
+            Y: 1.0,
+        },
+        Blue: CIExyY {
+            x: 0.1500,
+            y: 0.0600,
+            Y: 1.0,
+        },
+    };
+    let curve = ToneCurve::new(2.199_218_75);
+    let profile = lcms2::Profile::new_rgb(&white, &primaries, &[&curve, &curve, &curve])
+        .expect("create synthetic Adobe RGB profile");
+    profile
+        .icc()
+        .expect("serialise synthetic Adobe RGB profile")
+}
+
+fn center_rgb(preview: &un360_core::PreviewImage) -> [u8; 3] {
+    let x = preview.width as usize / 2;
+    let y = preview.height as usize / 2;
+    let index = (y * preview.width as usize + x) * 4;
+    [
+        preview.rgba[index],
+        preview.rgba[index + 1],
+        preview.rgba[index + 2],
+    ]
 }
 
 fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
@@ -145,4 +210,49 @@ fn gpano_without_icc_or_exif_uses_the_srgb_fallback_end_to_end() {
     let xmp = output.xmp.expect("XMP not replaced by a non-XMP packet");
     assert!(!xmp.contains("GPano"));
     assert!(!xmp.contains(GPANO_NAMESPACE));
+}
+
+#[test]
+fn embedded_adobe_rgb_profile_is_applied_in_preview_and_export() {
+    let width = 320u16;
+    let height = 160u16;
+    let source_pixel = [200u8, 60, 30];
+    let icc = synthetic_adobe_rgb_icc();
+    let plain = encode_solid_with_icc(width, height, source_pixel, &icc);
+    let with_gpano = insert_after_soi(
+        &plain,
+        &[xmp_segment(&gpano_xmp(width as u32, height as u32))],
+    );
+    let probe = probe_jpeg(&with_gpano).expect("Adobe RGB GPano JPEG parses");
+    assert_eq!(probe.icc_profile.as_deref(), Some(icc.as_slice()));
+    let geometry = PanoGeometry::from_jpeg(&with_gpano).expect("valid GPano geometry");
+    let expected = rgb8_to_srgb8(&source_pixel, Some(&icc)).expect("sRGB conversion");
+    let untagged = rgb8_to_srgb8(&source_pixel, None).expect("untagged sRGB fallback");
+    assert_ne!(expected, untagged, "the synthetic Adobe RGB profile must change colour");
+
+    let preview = decode_preview_rgba(&with_gpano, geometry.exif_orientation, 64)
+        .expect("preview with embedded Adobe RGB");
+    assert_eq!((preview.width, preview.height), (64, 32));
+    let preview_rgb = center_rgb(&preview);
+    for channel in 0..3 {
+        assert!(
+            (preview_rgb[channel] as i16 - expected[channel] as i16).abs() <= 6,
+            "preview channel {channel}: {preview_rgb:?} vs {expected:?}"
+        );
+    }
+
+    let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+    let exported = export_jpeg(&geometry, &view, &with_gpano).expect("colour-managed export");
+    let output_probe = probe_jpeg(&exported).expect("exported JPEG parses");
+    let output_icc = output_probe.icc_profile.expect("sRGB output profile");
+    assert_ne!(output_icc, icc, "the source profile must not be copied to the output");
+    let output_preview = decode_preview_rgba(&exported, 1, 64)
+        .expect("preview of exported sRGB JPEG");
+    let exported_rgb = center_rgb(&output_preview);
+    for channel in 0..3 {
+        assert!(
+            (exported_rgb[channel] as i16 - expected[channel] as i16).abs() <= 8,
+            "export channel {channel}: {exported_rgb:?} vs {expected:?}"
+        );
+    }
 }
