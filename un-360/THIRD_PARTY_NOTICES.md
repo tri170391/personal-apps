@@ -26,7 +26,14 @@ bridge. The main components are:
   Independent JPEG Group's software. See
   [THIRD_PARTY_LICENSES/IJG-LICENSE.txt](THIRD_PARTY_LICENSES/IJG-LICENSE.txt).
 - `roxmltree` 0.20.0 — MIT OR Apache-2.0.
-- `thiserror` 2.0.28 — MIT OR Apache-2.0.
+- `thiserror` 2.0.30 — MIT OR Apache-2.0.
+- **wgpu** 31.0.1 (including `wgpu-core`, `wgpu-hal`, `wgpu-types`,
+  `wgpu-naga-bridge`, `naga`, `naga-types` and platform backend crates) —
+  MIT OR Apache-2.0. Shared GPU device/compute backend: Metal on Apple
+  targets and Vulkan on Android/Linux. Transitive crates and backend
+  dependencies are listed in the appendix.
+- **pollster** 0.3.0 — Apache-2.0/MIT. Small blocking executor used for wgpu
+  instance/device initialization.
 - `flutter_rust_bridge` 2.13.0 — MIT.
 - The complete Cargo.lock-pinned dependency list, including transitive and
   build-time crates, is in
@@ -36,7 +43,7 @@ bridge. The main components are:
   directory.
 
 The versions above were read from `un-360/app/rust/Cargo.lock` on
-2026-12-31. When updating a crate, re-check its upstream licence and update
+2027-01-01. When updating a crate, re-check its upstream licence and update
 this file and the appendix.
 
 ## Flutter, Dart and Android components
