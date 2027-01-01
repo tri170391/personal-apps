@@ -48,5 +48,10 @@ jobs:
         env:
           GPANOR_REQUIRE_GPU: "1"
 
+      - name: GPU parity metrics
+        run: cargo test --manifest-path GPanoR/Cargo.toml -p gpanor-core --lib gpu::tests::gpu_ewa_matches_cpu_reference -- --exact --nocapture
+        env:
+          GPANOR_REQUIRE_GPU: "1"
+
       - name: Profile smoke test
         run: cargo run --manifest-path GPanoR/Cargo.toml -p gpanor-cli -- profile
