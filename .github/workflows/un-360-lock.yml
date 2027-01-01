@@ -1,0 +1,21 @@
+name: Un-360 lock maintenance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Regenerate app lockfile
+        run: cargo generate-lockfile --manifest-path un-360/app/rust/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock
+          path: un-360/app/rust/Cargo.lock
+          retention-days: 1
