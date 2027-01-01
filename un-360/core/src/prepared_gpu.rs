@@ -571,7 +571,7 @@ mod tests {
     use crate::imageio::{encode_jpeg_v1, linear_to_srgb8};
     use crate::render::render_tiles;
     use crate::resample::{render_ewa_region_with_source_progress, LinearImage};
-    use crate::view::Aspect;
+    use crate::view::{Aspect, Projection};
 
     fn geometry_for(width: u32, height: u32) -> PanoGeometry {
         PanoGeometry {
@@ -692,6 +692,116 @@ mod tests {
         assert!(
             maximum_difference <= 2 && total_difference * 2 < gpu_rgb.len(),
             "GPU EWA differs from CPU EWA: max {maximum_difference}, total {total_difference} over {} bytes",
+            gpu_rgb.len()
+        );
+    }
+
+    #[test]
+    fn gpu_ewa_multi_tile_height_matches_cpu_when_an_adapter_is_available() {
+        if GpuContext::new().is_err() {
+            return;
+        }
+        let width = 2048usize;
+        let height = 1024usize;
+        let mut rgb8 = vec![0u8; width * height * 3];
+        for y in 0..height {
+            for x in 0..width {
+                let index = (y * width + x) * 3;
+                rgb8[index] = (x * 255 / (width - 1)) as u8;
+                rgb8[index + 1] = (y * 255 / (height - 1)) as u8;
+                rgb8[index + 2] = (((x / 64 + y / 64) % 2) * 200 + 20) as u8;
+            }
+        }
+        let geometry = geometry_for(width as u32, height as u32);
+        let view = View::from_euler(
+            0.0,
+            0.0,
+            0.0,
+            std::f64::consts::PI,
+            Aspect::R16x9,
+        )
+        .with_projection(Projection::Cylindrical);
+        let plan = geometry.plan_output(&view).unwrap();
+        assert!(
+            plan.height > 512,
+            "fixture must span more than one output tile row"
+        );
+        let directory = std::env::temp_dir().join(format!(
+            "un360-gpu-multi-tile-{}-{}",
+            std::process::id(),
+            NEXT_GPU_TEST.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let source = PreparedSource::from_srgb_rgb(&geometry, &rgb8, &directory).unwrap();
+        let mut jobs = Vec::new();
+        for y0 in (0..plan.height as usize).step_by(512) {
+            for x0 in (0..plan.width as usize).step_by(512) {
+                jobs.push(ExportTileJob {
+                    x0,
+                    x1: (x0 + 512).min(plan.width as usize),
+                    y0,
+                    y1: (y0 + 512).min(plan.height as usize),
+                });
+            }
+        }
+        let backend =
+            create_gpu_backend(&geometry, &view, plan, Arc::clone(&source), &|| false, None)
+                .unwrap();
+        let mut gpu_rgb = vec![0u8; plan.width as usize * plan.height as usize * 3];
+        let gpu_width = plan.width as usize;
+        render_tiles(
+            backend.as_ref(),
+            &jobs,
+            &mut |_| {},
+            &mut |job, rgb| {
+                let offset = (job.y0 * gpu_width + job.x0) * 3;
+                gpu_rgb[offset..offset + rgb.len()].copy_from_slice(&rgb);
+                Ok(())
+            },
+            &|| false,
+        )
+        .unwrap();
+
+        let mut reader = source.open_reader().unwrap();
+        let mut cpu_rgb = vec![0u8; plan.width as usize * plan.height as usize * 3];
+        let mut sink = |output_y: usize, row: &[[f32; 3]]| {
+            let start = output_y * gpu_width * 3;
+            for (index, pixel) in row.iter().enumerate() {
+                let at = start + index * 3;
+                cpu_rgb[at] = linear_to_srgb8(pixel[0]);
+                cpu_rgb[at + 1] = linear_to_srgb8(pixel[1]);
+                cpu_rgb[at + 2] = linear_to_srgb8(pixel[2]);
+            }
+        };
+        render_ewa_region_with_source_progress(
+            &geometry,
+            &view,
+            &plan,
+            &mut reader,
+            0,
+            plan.width as usize,
+            0,
+            plan.height as usize,
+            &mut sink,
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        let total_difference: usize = gpu_rgb
+            .iter()
+            .zip(&cpu_rgb)
+            .map(|(gpu, cpu)| gpu.abs_diff(*cpu) as usize)
+            .sum();
+        let maximum_difference = gpu_rgb
+            .iter()
+            .zip(&cpu_rgb)
+            .map(|(gpu, cpu)| gpu.abs_diff(*cpu))
+            .max()
+            .unwrap_or(0);
+        let _ = std::fs::remove_dir_all(&directory);
+        assert!(
+            maximum_difference <= 2 && total_difference * 2 < gpu_rgb.len(),
+            "multi-tile GPU EWA differs from CPU EWA: max {maximum_difference}, total {total_difference} over {} bytes",
             gpu_rgb.len()
         );
     }
