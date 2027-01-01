@@ -594,4 +594,15 @@ mod tests {
         assert!(max_difference <= 8, "GPU/CPU max difference {max_difference}");
         assert!(mean <= 0.5, "GPU/CPU mean difference {mean}");
     }
+
+    #[test]
+    fn parity_profile_exercises_multiple_output_tiles() {
+        let tiles = plan_tiles(&small_profile(), GPU_TEST_TILE_SIZE);
+        assert_eq!(tiles.len(), 6);
+        for tile in tiles {
+            assert!(tile.width > 0 && tile.height > 0);
+            assert!(tile.source_x + tile.source_w <= 64);
+            assert!(tile.source_y + tile.source_h <= 48);
+        }
+    }
 }
