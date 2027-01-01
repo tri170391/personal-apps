@@ -1,14 +1,21 @@
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpanor_core::{
-    canvas_point_to_lens, final_pixel_to_lens, lens_in_source, process_tiff, ProcessOptions,
-    TemplateProfile,
+    canvas_point_to_lens, final_pixel_to_lens, lens_in_source, process_batch, process_tiff,
+    BatchEvent, BatchOptions, BatchStatus, ProcessOptions, TemplateProfile,
 };
 
-const USAGE: &str = "GPanoR core CLI\n\nUSAGE:\n  gpanor profile\n  gpanor map-crop <x> <y>       Map a final cropped-output pixel centre to the source\n  gpanor map-canvas <x> <y>     Map a continuous PTO pano-canvas coordinate to the source\n  gpanor run <input.tif> <output.jpg> [--overwrite]\n";
+const USAGE: &str = "GPanoR core CLI\n\nUSAGE:\n  gpanor profile\n  gpanor map-crop <x> <y>       Map a final cropped-output pixel centre to the source\n  gpanor map-canvas <x> <y>     Map a continuous PTO pano-canvas coordinate to the source\n  gpanor run <input.tif> <output.jpg> [--overwrite]\n  gpanor batch <output_dir> <input.tif>... [--manifest <file>] [--overwrite] [--no-skip-existing]\n";
+
+static CANCELLED: AtomicBool = AtomicBool::new(false);
 
 fn main() -> ExitCode {
+    let _ = ctrlc::set_handler(|| {
+        CANCELLED.store(true, Ordering::SeqCst);
+        eprintln!("gpanor: cancellation requested; finishing the current file atomically");
+    });
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
@@ -54,6 +61,7 @@ fn run() -> Result<(), String> {
         [cmd, input, output, flag] if cmd == "run" && flag == "--overwrite" => {
             run_file(input, output, true)
         }
+        [cmd, rest @ ..] if cmd == "batch" => run_batch(rest),
         [cmd] if cmd == "--help" || cmd == "-h" || cmd == "help" => {
             print!("{USAGE}");
             Ok(())
@@ -109,5 +117,114 @@ fn run_file(input: &str, output: &str, overwrite: bool) -> Result<(), String> {
         report.backend,
         report.bytes
     );
+    Ok(())
+}
+
+fn run_batch(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err("batch requires an output directory".into());
+    }
+    let output_dir = PathBuf::from(&args[0]);
+    let mut manifest_path = None;
+    let mut skip_existing = true;
+    let mut overwrite = false;
+    let mut inputs = Vec::new();
+    let mut index = 1;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--overwrite" => {
+                overwrite = true;
+                skip_existing = false;
+            }
+            "--no-skip-existing" => skip_existing = false,
+            "--manifest" => {
+                index += 1;
+                let path = args
+                    .get(index)
+                    .ok_or_else(|| "--manifest requires a path".to_string())?;
+                manifest_path = Some(PathBuf::from(path));
+            }
+            value if value.starts_with("--") => {
+                return Err(format!("unknown batch option: {value}"));
+            }
+            value => inputs.push(PathBuf::from(value)),
+        }
+        index += 1;
+    }
+    if inputs.is_empty() {
+        return Err("batch requires at least one input TIFF".into());
+    }
+
+    let profile = TemplateProfile::template_v0();
+    let options = BatchOptions {
+        output_dir,
+        manifest_path,
+        skip_existing,
+        overwrite,
+    };
+    let mut on_event = |event: BatchEvent| match event {
+        BatchEvent::Started {
+            index,
+            total,
+            input,
+            output,
+        } => println!(
+            "[{}/{}] start {} -> {}",
+            index + 1,
+            total,
+            input.display(),
+            output.display()
+        ),
+        BatchEvent::Finished {
+            index,
+            total,
+            entry,
+        } => match entry.status {
+            BatchStatus::Success => println!(
+                "[{}/{}] success {} ({} ms) -> {}",
+                index + 1,
+                total,
+                entry.input,
+                entry.duration_ms,
+                entry.output
+            ),
+            BatchStatus::SkippedExisting => println!(
+                "[{}/{}] skipped existing {}",
+                index + 1,
+                total,
+                entry.input
+            ),
+            BatchStatus::Failed => eprintln!(
+                "[{}/{}] failed {}: {}",
+                index + 1,
+                total,
+                entry.input,
+                entry.error.as_deref().unwrap_or("unknown error")
+            ),
+            BatchStatus::Cancelled => println!(
+                "[{}/{}] cancelled {}",
+                index + 1,
+                total,
+                entry.input
+            ),
+        },
+    };
+    let outcome = process_batch(
+        &inputs,
+        &profile,
+        &options,
+        &mut on_event,
+        &|| CANCELLED.load(Ordering::SeqCst),
+    )
+    .map_err(|error| error.to_string())?;
+    println!(
+        "batch total={} succeeded={} skipped_existing={} failed={} cancelled={}",
+        outcome.manifest.summary.total,
+        outcome.manifest.summary.succeeded,
+        outcome.manifest.summary.skipped_existing,
+        outcome.manifest.summary.failed,
+        outcome.manifest.summary.cancelled
+    );
+    println!("manifest={}", outcome.manifest_path.display());
     Ok(())
 }

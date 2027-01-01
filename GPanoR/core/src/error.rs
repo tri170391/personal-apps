@@ -13,6 +13,8 @@ pub enum CoreError {
     Jpeg(String),
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    #[error("manifest error: {0}")]
+    Manifest(String),
     #[error("source dimensions {width}x{height} do not match the profile ({expected_width}x{expected_height})")]
     DimensionMismatch {
         width: u32,

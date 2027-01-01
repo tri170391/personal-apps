@@ -5,6 +5,7 @@
 //! backend and metadata transfer are added in later slices.
 
 pub mod colour;
+pub mod batch;
 pub mod error;
 pub mod geometry;
 pub mod jpeg;
@@ -15,6 +16,10 @@ pub mod tiff_source;
 pub mod xmp;
 
 pub use error::{CoreError, Result};
+pub use batch::{
+    output_name_for, process_batch, sha256_file, BatchEvent, BatchFileEntry, BatchManifest,
+    BatchOptions, BatchOutcome, BatchStatus, BatchSummary,
+};
 pub use geometry::{
     canvas_point_to_lens, final_pixel_to_lens, lens_in_source, lens_to_canvas, lens_to_ray,
     CanvasPoint, LensPoint,

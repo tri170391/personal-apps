@@ -78,7 +78,7 @@ pub fn process_tiff(
     })
 }
 
-fn atomic_write(output: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn atomic_write(output: &Path, bytes: &[u8]) -> Result<()> {
     let name = output
         .file_name()
         .ok_or_else(|| CoreError::InvalidInput("output path has no file name".into()))?
