@@ -263,13 +263,41 @@ impl Quat {
     }
 }
 
-/// Rectilinear camera state. `hfov_rad` is the horizontal field of view and
-/// is the canonical camera value; output pixel dimensions are derived.
+/// Camera state. `hfov_rad` is the horizontal field of view and is the
+/// canonical camera value; the projection and aspect choose how it maps to a
+/// frame. Output pixel dimensions are derived.
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
     pub orientation: Quat,
     pub hfov_rad: f64,
     pub aspect: Aspect,
+    pub projection: Projection,
+}
+
+/// Output projection. Rectilinear preserves straight scene lines; cylindrical
+/// uses uniform longitude/latitude spacing, producing a cropped cylinder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Projection {
+    #[default]
+    Rectilinear,
+    Cylindrical,
+}
+
+impl Projection {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rectilinear => "rectilinear",
+            Self::Cylindrical => "cylindrical",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "rectilinear" => Some(Self::Rectilinear),
+            "cylindrical" => Some(Self::Cylindrical),
+            _ => None,
+        }
+    }
 }
 
 impl View {
@@ -284,7 +312,13 @@ impl View {
             orientation: Quat::from_euler(yaw_rad, pitch_rad, roll_rad),
             hfov_rad,
             aspect,
+            projection: Projection::Rectilinear,
         }
+    }
+
+    pub fn with_projection(mut self, projection: Projection) -> Self {
+        self.projection = projection;
+        self
     }
 
     pub fn yaw_pitch_roll_rad(&self) -> (f64, f64, f64) {
@@ -292,24 +326,47 @@ impl View {
     }
 
     pub fn vertical_fov_rad(&self) -> f64 {
-        2.0 * ((self.hfov_rad / 2.0).tan() / self.aspect.ratio()).atan()
+        match self.projection {
+            Projection::Rectilinear => {
+                2.0 * ((self.hfov_rad / 2.0).tan() / self.aspect.ratio()).atan()
+            }
+            Projection::Cylindrical => self.hfov_rad / self.aspect.ratio(),
+        }
     }
 
     pub fn fov_is_valid(&self) -> bool {
+        let horizontal_valid = match self.projection {
+            Projection::Rectilinear => self.hfov_rad < PI,
+            Projection::Cylindrical => self.hfov_rad < 2.0 * PI,
+        };
         self.hfov_rad.is_finite()
             && self.hfov_rad > 0.0
-            && self.hfov_rad < PI
+            && horizontal_valid
+            && self.vertical_fov_rad().is_finite()
             && self.vertical_fov_rad() < PI
     }
 
     /// Direction in source coordinates for normalised viewport coordinates
     /// `u, v` in [-1, 1], where +x is right and +y is up.
     pub fn ray_dir(&self, u: f64, v: f64) -> Vec3 {
-        let tangent = (self.hfov_rad / 2.0).tan();
-        let x = u * tangent;
-        let y = v * tangent / self.aspect.ratio();
-        let length = (x * x + y * y + 1.0).sqrt();
-        let camera = Vec3::new(x / length, y / length, 1.0 / length);
+        let camera = match self.projection {
+            Projection::Rectilinear => {
+                let tangent = (self.hfov_rad / 2.0).tan();
+                let x = u * tangent;
+                let y = v * tangent / self.aspect.ratio();
+                let length = (x * x + y * y + 1.0).sqrt();
+                Vec3::new(x / length, y / length, 1.0 / length)
+            }
+            Projection::Cylindrical => {
+                let longitude = u * self.hfov_rad / 2.0;
+                let latitude = v * self.vertical_fov_rad() / 2.0;
+                Vec3::new(
+                    longitude.sin() * latitude.cos(),
+                    latitude.sin(),
+                    longitude.cos() * latitude.cos(),
+                )
+            }
+        };
         self.orientation.rotate(camera)
     }
 }
@@ -452,6 +509,7 @@ impl PanoGeometry {
                 orientation: from.orientation.slerp(target.orientation, middle),
                 hfov_rad: from.hfov_rad + (target.hfov_rad - from.hfov_rad) * middle,
                 aspect: from.aspect,
+                projection: from.projection,
             };
             if self.is_fully_covered(&candidate) {
                 low = middle;
@@ -463,22 +521,27 @@ impl PanoGeometry {
             orientation: from.orientation.slerp(target.orientation, low),
             hfov_rad: from.hfov_rad + (target.hfov_rad - from.hfov_rad) * low,
             aspect: from.aspect,
+            projection: from.projection,
         }
     }
 
     /// Highest integer output resolution (on the selected aspect ratio's
     /// integer grid) whose center angular sampling density matches the
-    /// source's native density. This is max-detail planning: off-axis
-    /// sampling density rises with radius, so the corners may be upsampled
-    /// relative to the source. The native density is derived from the
-    /// full-sphere width, not from the cropped source width.
+    /// source's native density. This is max-detail planning. Rectilinear
+    /// off-axis sampling density rises with radius, so corners may be
+    /// upsampled; cylindrical uses uniform longitude/latitude spacing. The
+    /// native density is derived from the full-sphere width, not from the
+    /// cropped source width.
     pub fn plan_output(&self, view: &View) -> Option<OutputPlan> {
         if !view.fov_is_valid() {
             return None;
         }
         let source_density = self.full_w / (2.0 * PI);
         let tangent_h = (view.hfov_rad / 2.0).tan();
-        let width_real = 2.0 * source_density * tangent_h;
+        let (width_real, focal_denominator) = match view.projection {
+            Projection::Rectilinear => (2.0 * source_density * tangent_h, 2.0 * tangent_h),
+            Projection::Cylindrical => (source_density * view.hfov_rad, view.hfov_rad),
+        };
         if !width_real.is_finite() || width_real < 1.0 {
             return None;
         }
@@ -491,7 +554,7 @@ impl PanoGeometry {
         while width >= numerator {
             let height = (width / numerator) * denominator;
             if width > 0 && height > 0 && width <= u64::from(u32::MAX) {
-                let focal = width as f64 / (2.0 * tangent_h);
+                let focal = width as f64 / focal_denominator;
                 if focal <= source_density * (1.0 + 1e-9) {
                     return Some(OutputPlan {
                         width: width as u32,
@@ -677,6 +740,19 @@ mod tests {
         assert_eq!(plan.height, 1026);
         let source_density = geometry.full_w / (2.0 * PI);
         assert!(plan.focal_px <= source_density * (1.0 + 1e-9));
+    }
+
+    #[test]
+    fn cylindrical_plan_uses_uniform_longitude_spacing() {
+        let geometry = full_geometry();
+        let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9)
+            .with_projection(Projection::Cylindrical);
+        let plan = geometry.plan_output(&view).expect("cylindrical plan");
+        assert_eq!(plan.width, 2000);
+        assert_eq!(plan.height, 1125);
+        approx(view.vertical_fov_rad(), 90.0_f64.to_radians() / (16.0 / 9.0), 1e-12);
+        let direction = view.ray_dir(0.5, 0.0);
+        approx(direction.x / direction.z, (22.5_f64).to_radians().tan(), 1e-12);
     }
 
     #[test]

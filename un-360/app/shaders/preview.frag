@@ -18,7 +18,19 @@ void main() {
     float v = 1.0 - normalized.y * 2.0;
     float aspect = uSize.x / uSize.y;
 
-    vec3 camera = normalize(vec3(u * uTanHalfHfov, v * uTanHalfHfov / aspect, 1.0));
+    vec3 camera;
+    if (uOrigin.w > 0.5) {
+        float hfov = 2.0 * atan(uTanHalfHfov);
+        float longitude = u * hfov * 0.5;
+        float latitude = v * (hfov / aspect) * 0.5;
+        camera = vec3(
+            sin(longitude) * cos(latitude),
+            sin(latitude),
+            cos(longitude) * cos(latitude)
+        );
+    } else {
+        camera = normalize(vec3(u * uTanHalfHfov, v * uTanHalfHfov / aspect, 1.0));
+    }
 
     // Match the core's view-to-source quaternion rotation.
     vec3 q = uQuat.xyz;

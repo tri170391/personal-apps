@@ -13,12 +13,14 @@ class PreviewPainter extends CustomPainter {
     required this.shader,
     required this.state,
     required this.summary,
+    required this.cylindrical,
   });
 
   final ui.Image image;
   final ui.FragmentShader shader;
   final EditorState state;
   final SourceSummary summary;
+  final bool cylindrical;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -37,7 +39,7 @@ class PreviewPainter extends CustomPainter {
     shader.setFloat(11, summary.left);
     shader.setFloat(12, summary.top);
     shader.setFloat(13, summary.wrapsLongitude ? 1.0 : 0.0);
-    shader.setFloat(14, 0.0);
+    shader.setFloat(14, cylindrical ? 1.0 : 0.0);
     shader.setImageSampler(0, image, filterQuality: ui.FilterQuality.low);
     final paint = ui.Paint()..shader = shader;
     canvas.drawRect(Offset.zero & size, paint);
@@ -48,6 +50,7 @@ class PreviewPainter extends CustomPainter {
     return oldDelegate.image != image ||
         oldDelegate.shader != shader ||
         oldDelegate.state != state ||
-        oldDelegate.summary != summary;
+        oldDelegate.summary != summary ||
+        oldDelegate.cylindrical != cylindrical;
   }
 }

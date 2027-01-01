@@ -25,6 +25,7 @@ class EditorScreen extends StatefulWidget {
     required this.summary,
     required this.sourcePath,
     required this.sourceName,
+    required this.projection,
   });
 
   final int sessionId;
@@ -32,6 +33,7 @@ class EditorScreen extends StatefulWidget {
   final SourceSummary summary;
   final String sourcePath;
   final String sourceName;
+  final String projection;
 
   @override
   State<EditorScreen> createState() => _EditorScreenState();
@@ -46,6 +48,10 @@ class _EditorScreenState extends State<EditorScreen> {
   String? _error;
   bool _exporting = false;
   double _lastScale = 1.0;
+
+  bool get _isCylindrical => widget.projection == 'cylindrical';
+
+  String get _projectionName => _isCylindrical ? 'Cylindrical' : 'Rectilinear';
 
   @override
   void initState() {
@@ -308,6 +314,7 @@ class _EditorScreenState extends State<EditorScreen> {
                                 shader: _shader!,
                                 state: _state,
                                 summary: widget.summary,
+                                cylindrical: _isCylindrical,
                               ),
                             ),
                           ),
@@ -476,6 +483,7 @@ class _EditorScreenState extends State<EditorScreen> {
           Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
           const SizedBox(height: 8),
           _infoRow(scheme, textTheme, 'Aspect', _state.aspect),
+          _infoRow(scheme, textTheme, 'Projection', _projectionName),
           _infoRow(
             scheme,
             textTheme,
@@ -517,7 +525,9 @@ class _EditorScreenState extends State<EditorScreen> {
           ],
           const SizedBox(height: 14),
           Text(
-            'Export is a flat sRGB JPEG sized from center source density (max detail); the frame corners may be upsampled. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.',
+            _isCylindrical
+                ? 'Export is a flat sRGB JPEG using a cropped cylindrical projection with uniform longitude/latitude spacing. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.'
+                : 'Export is a flat sRGB JPEG sized from center source density (max detail); the frame corners may be upsampled. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.',
             style: textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
               height: 1.35,
@@ -976,7 +986,9 @@ class _EditorScreenState extends State<EditorScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Export uses the same orientation, focal length and aspect ratio as the preview, sampled from center source density (max detail). Corners may be upsampled relative to the source.',
+                      _isCylindrical
+                          ? 'Export uses the same orientation, focal length and aspect ratio as the preview, with uniform longitude/latitude spacing.'
+                          : 'Export uses the same orientation, focal length and aspect ratio as the preview, sampled from center source density (max detail). Corners may be upsampled relative to the source.',
                       style: textTheme.bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant,
                         height: 1.35,
@@ -984,6 +996,7 @@ class _EditorScreenState extends State<EditorScreen> {
                     ),
                     const SizedBox(height: 16),
                     _infoRow(scheme, textTheme, 'Aspect', _state.aspect),
+                    _infoRow(scheme, textTheme, 'Projection', _projectionName),
                     _infoRow(
                       scheme,
                       textTheme,
@@ -1078,7 +1091,9 @@ class _EditorScreenState extends State<EditorScreen> {
                           ],
                           const SizedBox(height: 8),
                           Text(
-                            'Approximate working data only; excludes the compressed source, JPEG encoder buffers and UI. Output is streamed, so its raw size is a volume estimate, not a retained buffer. Sources and outputs above 100 MP are refused by a fixed sanity limit, not a device-memory check. Output size uses center source density (max detail), so corners may be upsampled relative to the source. If a scratch file cannot be created, export falls back to holding the source in RAM.',
+                            _isCylindrical
+                                ? 'Approximate working data only; excludes the compressed source, JPEG encoder buffers and UI. Output is streamed, so its raw size is a volume estimate, not a retained buffer. Sources and outputs above 100 MP are refused by a fixed sanity limit, not a device-memory check. Cylindrical output uses uniform longitude/latitude spacing. If a scratch file cannot be created, export falls back to holding the source in RAM.'
+                                : 'Approximate working data only; excludes the compressed source, JPEG encoder buffers and UI. Output is streamed, so its raw size is a volume estimate, not a retained buffer. Sources and outputs above 100 MP are refused by a fixed sanity limit, not a device-memory check. Output size uses center source density (max detail), so corners may be upsampled relative to the source. If a scratch file cannot be created, export falls back to holding the source in RAM.',
                             style: textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
                               height: 1.35,

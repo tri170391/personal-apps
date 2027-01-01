@@ -10,6 +10,8 @@ import 'rust/api/source.dart';
 
 const _aspectLabels = ['16:9', '4:3', '1:1'];
 const _aspectKey = 'aspect';
+const _projectionLabels = ['rectilinear', 'cylindrical'];
+const _projectionKey = 'projection';
 
 class OpenScreen extends StatefulWidget {
   const OpenScreen({super.key, required this.preferences});
@@ -22,6 +24,7 @@ class OpenScreen extends StatefulWidget {
 
 class _OpenScreenState extends State<OpenScreen> {
   String _aspect = '16:9';
+  String _projection = 'rectilinear';
   bool _picking = false;
   bool _probing = false;
   bool _opening = false;
@@ -39,6 +42,11 @@ class _OpenScreenState extends State<OpenScreen> {
     final stored = widget.preferences.getString(_aspectKey);
     if (stored != null && _aspectLabels.contains(stored)) {
       _aspect = stored;
+    }
+    final storedProjection = widget.preferences.getString(_projectionKey);
+    if (storedProjection != null &&
+        _projectionLabels.contains(storedProjection)) {
+      _projection = storedProjection;
     }
   }
 
@@ -366,6 +374,35 @@ class _OpenScreenState extends State<OpenScreen> {
             style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.35),
           ),
           const SizedBox(height: 22),
+          Text(
+            'Projection',
+            style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 10),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'rectilinear', label: Text('Rectilinear')),
+              ButtonSegment(value: 'cylindrical', label: Text('Cylindrical')),
+            ],
+            selected: {_projection},
+            onSelectionChanged: _busy
+                ? null
+                : (selection) {
+                    if (selection.isNotEmpty) {
+                      _setProjection(selection.first);
+                    }
+                  },
+            showSelectedIcon: false,
+            style: const ButtonStyle(
+              visualDensity: VisualDensity.comfortable,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Rectilinear is the normal flat-photo projection. Cylindrical uses uniform longitude/latitude spacing for a cropped panoramic strip. The projection is fixed for this edit; change it here by returning to this screen.',
+            style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.35),
+          ),
+          const SizedBox(height: 22),
           FilledButton.icon(
             onPressed: canOpen ? _openEditor : null,
             icon: _opening
@@ -469,6 +506,14 @@ class _OpenScreenState extends State<OpenScreen> {
     await widget.preferences.setString(_aspectKey, value);
   }
 
+  Future<void> _setProjection(String value) async {
+    if (_projection == value) return;
+    setState(() {
+      _projection = value;
+    });
+    await widget.preferences.setString(_projectionKey, value);
+  }
+
   Future<void> _pickFile() async {
     if (_busy) return;
     setState(() {
@@ -533,7 +578,10 @@ class _OpenScreenState extends State<OpenScreen> {
       _openError = null;
     });
     try {
-      final opened = await editorOpen(path: path, aspect: _aspect);
+      final opened = await editorOpen(
+        path: path,
+        aspect: '$_aspect|$_projection',
+      );
       if (!mounted) return;
       final state = opened.state;
       final sessionId = opened.sessionId;
@@ -555,6 +603,7 @@ class _OpenScreenState extends State<OpenScreen> {
             summary: summary,
             sourcePath: path,
             sourceName: _fileName ?? 'Panorama',
+            projection: _projection,
           ),
         ),
       );

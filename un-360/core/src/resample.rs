@@ -9,7 +9,7 @@ use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use thiserror::Error;
 
 use crate::gpano::PanoGeometry;
-use crate::view::{OutputPlan, View};
+use crate::view::{OutputPlan, Projection, View};
 
 /// Blur in ImageMagick terms for the EWA LanczosSharp filter used here.
 pub const EWA_LANCZOS_SHARP_BLUR: f64 = 0.989_102_836_755_847_5;
@@ -237,7 +237,7 @@ where
         let y = plan.height as f64 / 2.0 - (output_y as f64 + 0.5);
         for output_x in 0..plan.width {
             let x = (output_x as f64 + 0.5) - plan.width as f64 / 2.0;
-            let mapping = map_output_pixel(geometry, plan, orientation, x, y)
+            let mapping = map_output_pixel(geometry, plan, orientation, view.projection, x, y)
                 .ok_or_else(|| {
                     ResampleError::InvalidMapping(format!("at ({output_x}, {output_y})"))
                 })?;
@@ -385,7 +385,14 @@ pub(crate) fn needed_source_rect(
         let y = plan.height as f64 / 2.0 - (output_y as f64 + 0.5);
         for output_x in 0..plan.width {
             let x = (output_x as f64 + 0.5) - plan.width as f64 / 2.0;
-            let Some(mapping) = map_output_pixel(geometry, plan, orientation, x, y) else {
+            let Some(mapping) = map_output_pixel(
+                geometry,
+                plan,
+                orientation,
+                view.projection,
+                x,
+                y,
+            ) else {
                 return Ok(None);
             };
             let j00 = mapping.jacobian[0][0];
@@ -497,32 +504,67 @@ fn map_output_pixel(
     geometry: &PanoGeometry,
     plan: &OutputPlan,
     orientation: [[f64; 3]; 3],
+    projection: Projection,
     x: f64,
     y: f64,
 ) -> Option<PixelMapping> {
     let focal = plan.focal_px;
-    let wx = orientation[0][0] * x + orientation[0][1] * y + orientation[0][2] * focal;
-    let wy = orientation[1][0] * x + orientation[1][1] * y + orientation[1][2] * focal;
-    let wz = orientation[2][0] * x + orientation[2][1] * y + orientation[2][2] * focal;
-    let length = (wx * wx + wy * wy + wz * wz).sqrt();
-    if !length.is_finite() || length == 0.0 {
-        return None;
-    }
-    let dx = wx / length;
-    let dy = wy / length;
-    let dz = wz / length;
+    let (dx, dy, dz, ddx_dx, ddy_dx, ddz_dx, ddx_dy, ddy_dy, ddz_dy) = match projection {
+        Projection::Rectilinear => {
+            let wx = orientation[0][0] * x + orientation[0][1] * y + orientation[0][2] * focal;
+            let wy = orientation[1][0] * x + orientation[1][1] * y + orientation[1][2] * focal;
+            let wz = orientation[2][0] * x + orientation[2][1] * y + orientation[2][2] * focal;
+            let length = (wx * wx + wy * wy + wz * wz).sqrt();
+            if !length.is_finite() || length == 0.0 {
+                return None;
+            }
+            let dx = wx / length;
+            let dy = wy / length;
+            let dz = wz / length;
+            let dw_dx = [orientation[0][0], orientation[1][0], orientation[2][0]];
+            let dw_dy = [orientation[0][1], orientation[1][1], orientation[2][1]];
+            let dot_dx = dx * dw_dx[0] + dy * dw_dx[1] + dz * dw_dx[2];
+            let dot_dy = dx * dw_dy[0] + dy * dw_dy[1] + dz * dw_dy[2];
+            (
+                dx,
+                dy,
+                dz,
+                (dw_dx[0] - dx * dot_dx) / length,
+                (dw_dx[1] - dy * dot_dx) / length,
+                (dw_dx[2] - dz * dot_dx) / length,
+                (dw_dy[0] - dx * dot_dy) / length,
+                (dw_dy[1] - dy * dot_dy) / length,
+                (dw_dy[2] - dz * dot_dy) / length,
+            )
+        }
+        Projection::Cylindrical => {
+            let longitude = x / focal;
+            let latitude = y / focal;
+            let (sin_lon, cos_lon) = longitude.sin_cos();
+            let (sin_lat, cos_lat) = latitude.sin_cos();
+            let rotate = |v: [f64; 3]| {
+                [
+                    orientation[0][0] * v[0] + orientation[0][1] * v[1] + orientation[0][2] * v[2],
+                    orientation[1][0] * v[0] + orientation[1][1] * v[1] + orientation[1][2] * v[2],
+                    orientation[2][0] * v[0] + orientation[2][1] * v[1] + orientation[2][2] * v[2],
+                ]
+            };
+            let d = rotate([sin_lon * cos_lat, sin_lat, cos_lon * cos_lat]);
+            let ddx = rotate([
+                cos_lon * cos_lat / focal,
+                0.0,
+                -sin_lon * cos_lat / focal,
+            ]);
+            let ddy = rotate([
+                -sin_lon * sin_lat / focal,
+                cos_lat / focal,
+                -cos_lon * sin_lat / focal,
+            ]);
+            (d[0], d[1], d[2], ddx[0], ddx[1], ddx[2], ddy[0], ddy[1], ddy[2])
+        }
+    };
     let point = geometry.source_point_for_direction(crate::view::Vec3::new(dx, dy, dz))?;
 
-    let dw_dx = [orientation[0][0], orientation[1][0], orientation[2][0]];
-    let dw_dy = [orientation[0][1], orientation[1][1], orientation[2][1]];
-    let dot_dx = dx * dw_dx[0] + dy * dw_dx[1] + dz * dw_dx[2];
-    let dot_dy = dx * dw_dy[0] + dy * dw_dy[1] + dz * dw_dy[2];
-    let ddx_dx = (dw_dx[0] - dx * dot_dx) / length;
-    let ddy_dx = (dw_dx[1] - dy * dot_dx) / length;
-    let ddz_dx = (dw_dx[2] - dz * dot_dx) / length;
-    let ddx_dy = (dw_dy[0] - dx * dot_dy) / length;
-    let ddy_dy = (dw_dy[1] - dy * dot_dy) / length;
-    let ddz_dy = (dw_dy[2] - dz * dot_dy) / length;
 
     let horizontal = dx * dx + dz * dz;
     let vertical = 1.0 - dy * dy;
@@ -700,6 +742,21 @@ mod tests {
     fn constant_source_produces_constant_output() {
         let geometry = full_geometry();
         let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+        let source = LinearImage::constant(800, 400, [0.2, 0.5, 0.7]);
+        let output = render_ewa(&geometry, &view, &source).expect("render");
+        assert!(output.width > 0 && output.height > 0);
+        for pixel in &output.pixels {
+            approx(pixel[0] as f64, 0.2, 1e-5);
+            approx(pixel[1] as f64, 0.5, 1e-5);
+            approx(pixel[2] as f64, 0.7, 1e-5);
+        }
+    }
+
+    #[test]
+    fn cylindrical_constant_source_produces_constant_output() {
+        let geometry = full_geometry();
+        let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9)
+            .with_projection(crate::view::Projection::Cylindrical);
         let source = LinearImage::constant(800, 400, [0.2, 0.5, 0.7]);
         let output = render_ewa(&geometry, &view, &source).expect("render");
         assert!(output.width > 0 && output.height > 0);

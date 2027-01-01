@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use un360_core::{
     export_jpeg_with_progress_scratch, focal_35mm_equiv_from_hfov, hfov_from_35mm_equiv,
-    Aspect, PanoGeometry, SourcePoint, View,
+    Aspect, PanoGeometry, Projection, SourcePoint, View,
 };
 
 const DEFAULT_FOCAL_35MM: f64 = 24.0;
@@ -117,6 +117,7 @@ fn with_hfov(view: &View, hfov: f64) -> View {
         orientation: view.orientation,
         hfov_rad: hfov,
         aspect: view.aspect,
+        projection: view.projection,
     }
 }
 
@@ -137,10 +138,16 @@ fn max_exportable_hfov(geometry: &PanoGeometry, initial: &View) -> f64 {
 
 /// Find the largest view no wider than the default that still fits the
 /// available crop. Zooming in around the crop centre is always safe.
-fn initial_fitted_view(geometry: &PanoGeometry, aspect: Aspect) -> Result<View, String> {
+fn initial_fitted_view(
+    geometry: &PanoGeometry,
+    aspect: Aspect,
+    projection: Projection,
+) -> Result<View, String> {
     let default_hfov = hfov_from_35mm_equiv(DEFAULT_FOCAL_35MM, aspect)
         .ok_or_else(|| "cannot derive the default field of view".to_string())?;
-    let candidate = geometry.initial_view_for_coverage(default_hfov, aspect);
+    let candidate = geometry
+        .initial_view_for_coverage(default_hfov, aspect)
+        .with_projection(projection);
     if geometry.is_fully_covered(&candidate) && geometry.plan_output(&candidate).is_some() {
         return Ok(candidate);
     }
@@ -208,16 +215,29 @@ fn commit_view(session_id: u32, session: &mut Session, target: View) -> EditorSt
     state_for(session_id, session)
 }
 
-/// Open an editor session for a GPano JPEG. `aspect` is one of `16:9`, `4:3`
-/// or `1:1`. The centre of the available crop is the initial view.
+fn parse_aspect_and_projection(spec: &str) -> Result<(Aspect, Projection), String> {
+    let (aspect_label, projection_label) = match spec.split_once('|') {
+        Some((aspect, projection)) => (aspect, projection),
+        None => (spec, "rectilinear"),
+    };
+    let aspect = Aspect::from_label(aspect_label)
+        .ok_or_else(|| format!("unsupported aspect ratio: {aspect_label}"))?;
+    let projection = Projection::from_label(projection_label)
+        .ok_or_else(|| format!("unsupported projection: {projection_label}"))?;
+    Ok((aspect, projection))
+}
+
+/// Open an editor session for a GPano JPEG. `aspect` is `16:9`, `4:3` or
+/// `1:1`, optionally followed by `|rectilinear` or `|cylindrical`. The
+/// centre of the available crop is the initial view.
 pub fn editor_open(path: String, aspect: String) -> EditorOpenResult {
-    let aspect = match Aspect::from_label(&aspect) {
-        Some(aspect) => aspect,
-        None => {
+    let (aspect, projection) = match parse_aspect_and_projection(&aspect) {
+        Ok(parsed) => parsed,
+        Err(error) => {
             return EditorOpenResult {
                 session_id: None,
                 state: None,
-                error: Some(format!("unsupported aspect ratio: {aspect}")),
+                error: Some(error),
             }
         }
     };
@@ -241,7 +261,7 @@ pub fn editor_open(path: String, aspect: String) -> EditorOpenResult {
             }
         }
     };
-    let initial = match initial_fitted_view(&geometry, aspect) {
+    let initial = match initial_fitted_view(&geometry, aspect, projection) {
         Ok(view) => view,
         Err(error) => {
             return EditorOpenResult {
@@ -329,7 +349,8 @@ pub fn editor_pan(
         roll,
         session.view.hfov_rad,
         session.aspect,
-    );
+    )
+    .with_projection(session.view.projection);
     let state = commit_view(session_id, session, target);
     EditorStateResult::ok(state)
 }
@@ -375,7 +396,8 @@ pub fn editor_set_horizon(session_id: u32, correction_deg: f64) -> EditorStateRe
         -correction_deg.to_radians(),
         session.view.hfov_rad,
         session.aspect,
-    );
+    )
+    .with_projection(session.view.projection);
     let state = commit_view(session_id, session, target);
     EditorStateResult::ok(state)
 }
@@ -435,7 +457,8 @@ pub fn editor_set_view(
         -horizon_correction_deg.to_radians(),
         clamp_hfov(session, hfov),
         session.aspect,
-    );
+    )
+    .with_projection(session.view.projection);
     let state = commit_view(session_id, session, target);
     EditorStateResult::ok(state)
 }
