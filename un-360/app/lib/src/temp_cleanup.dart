@@ -17,7 +17,9 @@ Future<void> sweepUn360TempFiles(Directory directory) async {
           name.startsWith('.un360-export-') && name.endsWith('.jpg.part');
       final isSourceScratch =
           name.startsWith('un360-source-') && name.endsWith('.rgb');
-      if (!isExport && !isPart && !isSourceScratch) continue;
+      final isOutputScratch =
+          name.startsWith('un360-output-') && name.endsWith('.rgb');
+      if (!isExport && !isPart && !isSourceScratch && !isOutputScratch) continue;
       try {
         await entity.delete();
       } catch (_) {

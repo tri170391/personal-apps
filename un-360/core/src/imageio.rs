@@ -16,10 +16,10 @@ use crate::gpano::PanoGeometry;
 use crate::jpeg::{probe_jpeg, JpegError};
 use crate::metadata::{rewrite_jpeg_metadata, MetadataError};
 use crate::resample::{
-    needed_source_rect, render_ewa_rows_with_source_progress, render_ewa_with_source_progress,
-    LinearSource, PrefilterLevel, ResampleError,
+    needed_source_rect, render_ewa_region_with_source_progress, render_ewa_rows_with_source_progress,
+    render_ewa_with_source_progress, LinearSource, PrefilterLevel, ResampleError,
 };
-use crate::view::View;
+use crate::view::{OutputPlan, View};
 use crate::LinearImage;
 
 /// Upper bound for a decoded source image before any scanline allocation.
@@ -60,6 +60,8 @@ pub enum ImageError {
     },
     #[error("preview maximum edge must be greater than zero")]
     InvalidPreviewMaxEdge,
+    #[error("export scratch failed: {0}")]
+    Scratch(String),
     #[error("export cancelled")]
     Cancelled,
     #[error(transparent)]
@@ -212,10 +214,10 @@ fn prefilter_levels_for(width: usize, height: usize) -> Vec<PrefilterLevel> {
     levels
 }
 
-/// Remove source scratch files left by a process that died before the guard
+/// Remove matching scratch files left by a process that died before the guard
 /// could drop them. Only matching files older than a day are touched, so an
 /// active export in the same directory is never disturbed.
-fn cleanup_stale_source_scratch(scratch_dir: &Path) {
+fn cleanup_stale_scratch(scratch_dir: &Path, prefix: &str) {
     let Ok(entries) = std::fs::read_dir(scratch_dir) else {
         return;
     };
@@ -226,7 +228,7 @@ fn cleanup_stale_source_scratch(scratch_dir: &Path) {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !name.starts_with("un360-source-") || !name.ends_with(".rgb") {
+        if !name.starts_with(prefix) || !name.ends_with(".rgb") {
             continue;
         }
         let Ok(metadata) = entry.metadata() else {
@@ -248,11 +250,21 @@ fn cleanup_stale_source_scratch(scratch_dir: &Path) {
     }
 }
 
-fn create_temp_rgb_file(scratch_dir: &Path) -> Result<TempRgbFile, String> {
-    cleanup_stale_source_scratch(scratch_dir);
+fn cleanup_stale_source_scratch(scratch_dir: &Path) {
+    cleanup_stale_scratch(scratch_dir, "un360-source-");
+}
+
+fn cleanup_stale_output_scratch(scratch_dir: &Path) {
+    cleanup_stale_scratch(scratch_dir, "un360-output-");
+}
+
+fn create_temp_rgb_file_with_prefix(
+    scratch_dir: &Path,
+    prefix: &str,
+) -> Result<TempRgbFile, String> {
     for _ in 0..32 {
         let id = NEXT_SOURCE_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = scratch_dir.join(format!("un360-source-{}-{id}.rgb", std::process::id()));
+        let path = scratch_dir.join(format!("{prefix}{}-{id}.rgb", std::process::id()));
         match OpenOptions::new()
             .read(true)
             .write(true)
@@ -262,11 +274,21 @@ fn create_temp_rgb_file(scratch_dir: &Path) -> Result<TempRgbFile, String> {
             Ok(file) => return Ok(TempRgbFile { file, path }),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
-                return Err(format!("cannot create source scratch file: {error}"));
+                return Err(format!("cannot create {prefix}scratch file: {error}"));
             }
         }
     }
-    Err("cannot create a unique source scratch file".into())
+    Err(format!("cannot create a unique {prefix}scratch file"))
+}
+
+fn create_temp_rgb_file(scratch_dir: &Path) -> Result<TempRgbFile, String> {
+    cleanup_stale_source_scratch(scratch_dir);
+    create_temp_rgb_file_with_prefix(scratch_dir, "un360-source-")
+}
+
+fn create_temp_output_file(scratch_dir: &Path) -> Result<TempRgbFile, String> {
+    cleanup_stale_output_scratch(scratch_dir);
+    create_temp_rgb_file_with_prefix(scratch_dir, "un360-output-")
 }
 
 /// Decode a JPEG into a compact file of 512x512 RGB source tiles in the
@@ -1157,6 +1179,128 @@ pub fn render_jpeg_pixels_with_progress(
     )
 }
 
+/// Render output in independent 512x512 tiles into a raw RGB8 temp file, then
+/// stream that file through the JPEG encoder in row order. Sequential worker
+/// execution is used here; the tile partition matches the planned parallel
+/// worker layout and preserves byte-identical JPEG output.
+fn encode_tiled_output(
+    geometry: &PanoGeometry,
+    view: &View,
+    plan: &OutputPlan,
+    mut source: LinearTileCache,
+    scratch_dir: &Path,
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, ImageError> {
+    let width = plan.width as usize;
+    let height = plan.height as usize;
+    let mut output = create_temp_output_file(scratch_dir).map_err(ImageError::Scratch)?;
+    output
+        .file
+        .set_len((width as u64) * (height as u64) * 3)
+        .map_err(|error| ImageError::Scratch(error.to_string()))?;
+    let tiles_x = width.div_ceil(LINEAR_TILE_EDGE);
+    let tiles_y = height.div_ceil(LINEAR_TILE_EDGE);
+    let tile_count = (tiles_x * tiles_y) as f32;
+    let failed = Cell::new(false);
+    let write_error: RefCell<Option<String>> = RefCell::new(None);
+    let mut rgb_row = Vec::new();
+    let mut tile_index = 0usize;
+    for tile_y in 0..tiles_y {
+        for tile_x in 0..tiles_x {
+            if cancelled() {
+                return Err(ImageError::Cancelled);
+            }
+            let x0 = tile_x * LINEAR_TILE_EDGE;
+            let x1 = (x0 + LINEAR_TILE_EDGE).min(width);
+            let y0 = tile_y * LINEAR_TILE_EDGE;
+            let y1 = (y0 + LINEAR_TILE_EDGE).min(height);
+            let mut sink = |output_y: usize, row: &[[f32; 3]]| {
+                if failed.get() {
+                    return;
+                }
+                rgb_row.clear();
+                for pixel in row {
+                    rgb_row.push(linear_to_srgb8(pixel[0]));
+                    rgb_row.push(linear_to_srgb8(pixel[1]));
+                    rgb_row.push(linear_to_srgb8(pixel[2]));
+                }
+                let offset = ((output_y * width + x0) * 3) as u64;
+                let result = output
+                    .file
+                    .seek(SeekFrom::Start(offset))
+                    .and_then(|_| output.file.write_all(&rgb_row));
+                if let Err(error) = result {
+                    *write_error.borrow_mut() = Some(error.to_string());
+                    failed.set(true);
+                }
+            };
+            let cancel_render = || cancelled() || failed.get();
+            let render_result = render_ewa_region_with_source_progress(
+                geometry,
+                view,
+                plan,
+                &mut source,
+                x0,
+                x1,
+                y0,
+                y1,
+                &mut sink,
+                &mut |fraction| {
+                    progress(0.25 + ((tile_index as f32) + fraction) / tile_count * 0.60);
+                },
+                &cancel_render,
+            );
+            drop(sink);
+            if let Some(error) = write_error.borrow_mut().take() {
+                return Err(ImageError::Scratch(error));
+            }
+            render_result.map_err(|error| match error {
+                ResampleError::Cancelled => ImageError::Cancelled,
+                other => ImageError::Resample(other),
+            })?;
+            tile_index += 1;
+        }
+    }
+    output
+        .file
+        .flush()
+        .map_err(|error| ImageError::Scratch(error.to_string()))?;
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(0.85);
+    drop(source);
+    let mut encoder = start_jpeg_encoder_v1(width, height)?;
+    output
+        .file
+        .seek(SeekFrom::Start(0))
+        .map_err(|error| ImageError::Scratch(error.to_string()))?;
+    const ENCODE_ROWS: usize = 8;
+    let mut chunk = vec![0u8; ENCODE_ROWS * width * 3];
+    let mut encoded_rows = 0usize;
+    while encoded_rows < height {
+        if cancelled() {
+            return Err(ImageError::Cancelled);
+        }
+        let rows = ENCODE_ROWS.min(height - encoded_rows);
+        let bytes = rows * width * 3;
+        output
+            .file
+            .read_exact(&mut chunk[..bytes])
+            .map_err(|error| ImageError::Scratch(error.to_string()))?;
+        write_jpeg_scanlines_v1(&mut encoder, &chunk[..bytes])?;
+        encoded_rows += rows;
+        progress(0.85 + (encoded_rows as f32 / height as f32) * 0.09);
+    }
+    let encoded = finish_jpeg_encoder_v1(encoder)?;
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(0.95);
+    Ok(encoded)
+}
+
 fn render_jpeg_pixels_with_progress_context(
     geometry: &PanoGeometry,
     view: &View,
@@ -1273,6 +1417,7 @@ fn render_jpeg_pixels_with_progress_context(
         return Err(ImageError::Cancelled);
     }
     progress(0.15);
+    let used_tile_scratch = temp_source.is_some();
     let mut source = match (temp_source, decoded_source) {
         (Some(scratch), _) => {
             LinearTileCache::from_tile_file(
@@ -1288,6 +1433,17 @@ fn render_jpeg_pixels_with_progress_context(
         return Err(ImageError::Cancelled);
     }
     progress(0.25);
+    if let (Some(directory), true) = (scratch_dir, used_tile_scratch) {
+        return encode_tiled_output(
+            geometry,
+            view,
+            &plan,
+            source,
+            directory,
+            progress,
+            cancelled,
+        );
+    }
     let mut encoder = start_jpeg_encoder_v1(plan.width as usize, plan.height as usize)?;
     let failed = Cell::new(false);
     let encoder_error: RefCell<Option<String>> = RefCell::new(None);
@@ -1983,25 +2139,35 @@ mod tests {
     }
 
     #[test]
-    fn stale_source_scratch_is_removed_but_fresh_or_unrelated_files_remain() {
+    fn stale_source_and_output_scratch_is_removed_but_fresh_or_unrelated_files_remain() {
         let directory = scratch_test_dir("sweep");
         let stale = directory.join("un360-source-0-1.rgb");
         let fresh = directory.join("un360-source-0-2.rgb");
+        let stale_output = directory.join("un360-output-0-3.rgb");
+        let fresh_output = directory.join("un360-output-0-4.rgb");
         let unrelated = directory.join("keep.rgb");
-        for path in [&stale, &fresh, &unrelated] {
+        for path in [&stale, &fresh, &stale_output, &fresh_output, &unrelated] {
             std::fs::write(path, b"x").unwrap();
         }
         let old = std::time::SystemTime::now()
             - std::time::Duration::from_secs(48 * 60 * 60);
-        OpenOptions::new()
-            .write(true)
-            .open(&stale)
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
+        for path in [&stale, &stale_output] {
+            OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
         cleanup_stale_source_scratch(&directory);
         assert!(!stale.exists());
         assert!(fresh.exists());
+        assert!(stale_output.exists());
+        assert!(fresh_output.exists());
+        assert!(unrelated.exists());
+        cleanup_stale_output_scratch(&directory);
+        assert!(!stale_output.exists());
+        assert!(fresh_output.exists());
         assert!(unrelated.exists());
         let _ = std::fs::remove_dir_all(&directory);
     }

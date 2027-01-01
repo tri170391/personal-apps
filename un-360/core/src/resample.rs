@@ -214,6 +214,48 @@ where
     S: LinearSource,
     F: FnMut(usize, &[[f32; 3]]),
 {
+    render_ewa_region_with_source_progress(
+        geometry,
+        view,
+        plan,
+        source,
+        0,
+        plan.width as usize,
+        0,
+        plan.height as usize,
+        on_row,
+        progress,
+        cancelled,
+    )
+}
+
+/// Render an output rectangle [x0, x1) x [y0, y1) from the source. The sink
+/// receives the absolute output row index and that row's segment. This is the
+/// tile primitive used by the tiled export path.
+pub(crate) fn render_ewa_region_with_source_progress<S, F>(
+    geometry: &PanoGeometry,
+    view: &View,
+    plan: &OutputPlan,
+    source: &mut S,
+    output_x0: usize,
+    output_x1: usize,
+    output_y0: usize,
+    output_y1: usize,
+    on_row: &mut F,
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), ResampleError>
+where
+    S: LinearSource,
+    F: FnMut(usize, &[[f32; 3]]),
+{
+    if output_x0 >= output_x1
+        || output_y0 >= output_y1
+        || output_x1 > plan.width as usize
+        || output_y1 > plan.height as usize
+    {
+        return Err(ResampleError::InvalidMapping("output tile outside the plan".into()));
+    }
     if cancelled() {
         return Err(ResampleError::Cancelled);
     }
@@ -227,15 +269,15 @@ where
     let orientation = view.orientation.to_mat3();
     let support = EWA_LANCZOS_SHARP_SUPPORT;
     let prefilter_levels = source.prefilter_levels();
-    let mut row = vec![[0.0_f32; 3]; plan.width as usize];
+    let mut row = vec![[0.0_f32; 3]; output_x1 - output_x0];
 
-    for output_y in 0..plan.height {
+    for output_y in output_y0..output_y1 {
         if cancelled() {
             return Err(ResampleError::Cancelled);
         }
         row.fill([0.0; 3]);
         let y = plan.height as f64 / 2.0 - (output_y as f64 + 0.5);
-        for output_x in 0..plan.width {
+        for output_x in output_x0..output_x1 {
             let x = (output_x as f64 + 0.5) - plan.width as f64 / 2.0;
             let mapping = map_output_pixel(geometry, plan, orientation, view.projection, x, y)
                 .ok_or_else(|| {
@@ -330,7 +372,7 @@ where
             }
 
             if weight_sum != 0.0 && weight_sum.is_finite() {
-                row[output_x as usize] = [
+                row[output_x - output_x0] = [
                     sum[0] / weight_sum,
                     sum[1] / weight_sum,
                     sum[2] / weight_sum,
@@ -338,7 +380,7 @@ where
             }
         }
         on_row(output_y as usize, &row);
-        progress((output_y + 1) as f32 / plan.height as f32);
+        progress((output_y - output_y0 + 1) as f32 / (output_y1 - output_y0) as f32);
     }
 
     if cancelled() {
