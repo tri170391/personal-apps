@@ -913,8 +913,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExportStatus dco_decode_export_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 20)
+      throw Exception('unexpected arr length: expect 20 but see ${arr.length}');
     return ExportStatus(
       jobId: dco_decode_u_32(arr[0]),
       phase: dco_decode_String(arr[1]),
@@ -927,6 +927,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       height: dco_decode_u_32(arr[8]),
       byteLen: dco_decode_u_32(arr[9]),
       suggestedName: dco_decode_String(arr[10]),
+      backend: dco_decode_opt_String(arr[11]),
+      gpuName: dco_decode_opt_String(arr[12]),
+      gpuBackend: dco_decode_opt_String(arr[13]),
+      gpuDeviceType: dco_decode_opt_String(arr[14]),
+      gpuDriver: dco_decode_opt_String(arr[15]),
+      gpuDriverInfo: dco_decode_opt_String(arr[16]),
+      gpuVendorId: dco_decode_opt_box_autoadd_u_32(arr[17]),
+      gpuDeviceId: dco_decode_opt_box_autoadd_u_32(arr[18]),
+      fallbackReason: dco_decode_opt_String(arr[19]),
     );
   }
 
@@ -1284,6 +1293,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_height = sse_decode_u_32(deserializer);
     var var_byteLen = sse_decode_u_32(deserializer);
     var var_suggestedName = sse_decode_String(deserializer);
+    var var_backend = sse_decode_opt_String(deserializer);
+    var var_gpuName = sse_decode_opt_String(deserializer);
+    var var_gpuBackend = sse_decode_opt_String(deserializer);
+    var var_gpuDeviceType = sse_decode_opt_String(deserializer);
+    var var_gpuDriver = sse_decode_opt_String(deserializer);
+    var var_gpuDriverInfo = sse_decode_opt_String(deserializer);
+    var var_gpuVendorId = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_gpuDeviceId = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_fallbackReason = sse_decode_opt_String(deserializer);
     return ExportStatus(
       jobId: var_jobId,
       phase: var_phase,
@@ -1296,6 +1314,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       height: var_height,
       byteLen: var_byteLen,
       suggestedName: var_suggestedName,
+      backend: var_backend,
+      gpuName: var_gpuName,
+      gpuBackend: var_gpuBackend,
+      gpuDeviceType: var_gpuDeviceType,
+      gpuDriver: var_gpuDriver,
+      gpuDriverInfo: var_gpuDriverInfo,
+      gpuVendorId: var_gpuVendorId,
+      gpuDeviceId: var_gpuDeviceId,
+      fallbackReason: var_fallbackReason,
     );
   }
 
@@ -1708,6 +1735,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.height, serializer);
     sse_encode_u_32(self.byteLen, serializer);
     sse_encode_String(self.suggestedName, serializer);
+    sse_encode_opt_String(self.backend, serializer);
+    sse_encode_opt_String(self.gpuName, serializer);
+    sse_encode_opt_String(self.gpuBackend, serializer);
+    sse_encode_opt_String(self.gpuDeviceType, serializer);
+    sse_encode_opt_String(self.gpuDriver, serializer);
+    sse_encode_opt_String(self.gpuDriverInfo, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.gpuVendorId, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.gpuDeviceId, serializer);
+    sse_encode_opt_String(self.fallbackReason, serializer);
   }
 
   @protected

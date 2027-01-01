@@ -660,7 +660,7 @@ class _EditorScreenState extends State<EditorScreen> {
   String _buildPreviewDiagnosticsText() {
     final info = _previewDiagnostics;
     final buffer = StringBuffer();
-    buffer.writeln('Un-360 preview diagnostics');
+    buffer.writeln('Un-360 render diagnostics');
     buffer.writeln('captured_utc: ${DateTime.now().toUtc().toIso8601String()}');
     buffer.writeln('platform: ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
     buffer.writeln('source: ${widget.sourceName}');

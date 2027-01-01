@@ -872,6 +872,15 @@ impl SseDecode for crate::api::editor::ExportStatus {
         let mut var_height = <u32>::sse_decode(deserializer);
         let mut var_byteLen = <u32>::sse_decode(deserializer);
         let mut var_suggestedName = <String>::sse_decode(deserializer);
+        let mut var_backend = <Option<String>>::sse_decode(deserializer);
+        let mut var_gpuName = <Option<String>>::sse_decode(deserializer);
+        let mut var_gpuBackend = <Option<String>>::sse_decode(deserializer);
+        let mut var_gpuDeviceType = <Option<String>>::sse_decode(deserializer);
+        let mut var_gpuDriver = <Option<String>>::sse_decode(deserializer);
+        let mut var_gpuDriverInfo = <Option<String>>::sse_decode(deserializer);
+        let mut var_gpuVendorId = <Option<u32>>::sse_decode(deserializer);
+        let mut var_gpuDeviceId = <Option<u32>>::sse_decode(deserializer);
+        let mut var_fallbackReason = <Option<String>>::sse_decode(deserializer);
         return crate::api::editor::ExportStatus {
             job_id: var_jobId,
             phase: var_phase,
@@ -884,6 +893,15 @@ impl SseDecode for crate::api::editor::ExportStatus {
             height: var_height,
             byte_len: var_byteLen,
             suggested_name: var_suggestedName,
+            backend: var_backend,
+            gpu_name: var_gpuName,
+            gpu_backend: var_gpuBackend,
+            gpu_device_type: var_gpuDeviceType,
+            gpu_driver: var_gpuDriver,
+            gpu_driver_info: var_gpuDriverInfo,
+            gpu_vendor_id: var_gpuVendorId,
+            gpu_device_id: var_gpuDeviceId,
+            fallback_reason: var_fallbackReason,
         };
     }
 }
@@ -1360,6 +1378,15 @@ impl flutter_rust_bridge::IntoDart for crate::api::editor::ExportStatus {
             self.height.into_into_dart().into_dart(),
             self.byte_len.into_into_dart().into_dart(),
             self.suggested_name.into_into_dart().into_dart(),
+            self.backend.into_into_dart().into_dart(),
+            self.gpu_name.into_into_dart().into_dart(),
+            self.gpu_backend.into_into_dart().into_dart(),
+            self.gpu_device_type.into_into_dart().into_dart(),
+            self.gpu_driver.into_into_dart().into_dart(),
+            self.gpu_driver_info.into_into_dart().into_dart(),
+            self.gpu_vendor_id.into_into_dart().into_dart(),
+            self.gpu_device_id.into_into_dart().into_dart(),
+            self.fallback_reason.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1637,6 +1664,15 @@ impl SseEncode for crate::api::editor::ExportStatus {
         <u32>::sse_encode(self.height, serializer);
         <u32>::sse_encode(self.byte_len, serializer);
         <String>::sse_encode(self.suggested_name, serializer);
+        <Option<String>>::sse_encode(self.backend, serializer);
+        <Option<String>>::sse_encode(self.gpu_name, serializer);
+        <Option<String>>::sse_encode(self.gpu_backend, serializer);
+        <Option<String>>::sse_encode(self.gpu_device_type, serializer);
+        <Option<String>>::sse_encode(self.gpu_driver, serializer);
+        <Option<String>>::sse_encode(self.gpu_driver_info, serializer);
+        <Option<u32>>::sse_encode(self.gpu_vendor_id, serializer);
+        <Option<u32>>::sse_encode(self.gpu_device_id, serializer);
+        <Option<String>>::sse_encode(self.fallback_reason, serializer);
     }
 }
 

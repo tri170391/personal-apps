@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'preview.dart';
 
-// These functions are ignored because they are not marked as `pub`: `clamp_hfov`, `commit_view`, `error`, `error`, `export_jobs`, `hfov_limits_rad`, `initial_fitted_view`, `max_exportable_hfov`, `ok`, `parse_aspect_and_projection`, `sessions`, `state_for`, `suggested_output_name`, `view_is_exportable`, `with_hfov`
+// These functions are ignored because they are not marked as `pub`: `clamp_hfov`, `commit_view`, `error`, `error`, `export_jobs`, `hfov_limits_rad`, `initial_fitted_view`, `max_exportable_hfov`, `ok`, `parse_aspect_and_projection`, `record_export_backend`, `sessions`, `state_for`, `suggested_output_name`, `view_is_exportable`, `with_hfov`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ExportJobState`, `ExportJob`, `Session`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -322,6 +322,15 @@ class ExportStatus {
   final int height;
   final int byteLen;
   final String suggestedName;
+  final String? backend;
+  final String? gpuName;
+  final String? gpuBackend;
+  final String? gpuDeviceType;
+  final String? gpuDriver;
+  final String? gpuDriverInfo;
+  final int? gpuVendorId;
+  final int? gpuDeviceId;
+  final String? fallbackReason;
 
   const ExportStatus({
     required this.jobId,
@@ -335,6 +344,15 @@ class ExportStatus {
     required this.height,
     required this.byteLen,
     required this.suggestedName,
+    this.backend,
+    this.gpuName,
+    this.gpuBackend,
+    this.gpuDeviceType,
+    this.gpuDriver,
+    this.gpuDriverInfo,
+    this.gpuVendorId,
+    this.gpuDeviceId,
+    this.fallbackReason,
   });
 
   @override
@@ -349,7 +367,16 @@ class ExportStatus {
       width.hashCode ^
       height.hashCode ^
       byteLen.hashCode ^
-      suggestedName.hashCode;
+      suggestedName.hashCode ^
+      backend.hashCode ^
+      gpuName.hashCode ^
+      gpuBackend.hashCode ^
+      gpuDeviceType.hashCode ^
+      gpuDriver.hashCode ^
+      gpuDriverInfo.hashCode ^
+      gpuVendorId.hashCode ^
+      gpuDeviceId.hashCode ^
+      fallbackReason.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -366,7 +393,16 @@ class ExportStatus {
           width == other.width &&
           height == other.height &&
           byteLen == other.byteLen &&
-          suggestedName == other.suggestedName;
+          suggestedName == other.suggestedName &&
+          backend == other.backend &&
+          gpuName == other.gpuName &&
+          gpuBackend == other.gpuBackend &&
+          gpuDeviceType == other.gpuDeviceType &&
+          gpuDriver == other.gpuDriver &&
+          gpuDriverInfo == other.gpuDriverInfo &&
+          gpuVendorId == other.gpuVendorId &&
+          gpuDeviceId == other.gpuDeviceId &&
+          fallbackReason == other.fallbackReason;
 }
 
 class ExportStatusResult {
