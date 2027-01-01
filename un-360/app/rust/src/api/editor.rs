@@ -6,13 +6,15 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use un360_core::{
-    export_jpeg_prepared_auto, export_jpeg_with_progress_scratch, focal_35mm_equiv_from_hfov,
-    hfov_from_35mm_equiv, Aspect, PanoGeometry, Projection, SourcePoint, View,
+    decode_preview_rgba, export_jpeg_prepared_auto, export_jpeg_with_progress_scratch,
+    focal_35mm_equiv_from_hfov, hfov_from_35mm_equiv, Aspect, PanoGeometry, PreviewSource,
+    Projection, SourcePoint, View,
 };
+use crate::api::preview::PreviewTexture;
 
 const DEFAULT_FOCAL_35MM: f64 = 24.0;
 const MIN_HFOV_DEG: f64 = 1.0;
@@ -91,6 +93,8 @@ struct Session {
     view: View,
     home: View,
     max_hfov_rad: f64,
+    preview: Option<Arc<PreviewSource>>,
+    preview_latest: Arc<AtomicU64>,
 }
 
 static NEXT_SESSION_ID: AtomicU32 = AtomicU32::new(1);
@@ -288,6 +292,8 @@ pub fn editor_open(path: String, aspect: String) -> EditorOpenResult {
         view: initial.clone(),
         home: initial,
         max_hfov_rad,
+        preview: None,
+        preview_latest: Arc::new(AtomicU64::new(0)),
     };
     let state = state_for(session_id, &session);
     if let Ok(mut store) = sessions().lock() {
@@ -303,6 +309,169 @@ pub fn editor_open(path: String, aspect: String) -> EditorOpenResult {
             state: None,
             error: Some("editor session storage is unavailable".into()),
         }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PreviewFrameResult {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    pub error: Option<String>,
+}
+
+impl PreviewFrameResult {
+    fn error(message: impl Into<String>) -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+            error: Some(message.into()),
+        }
+    }
+}
+
+/// Decode and attach an immutable preview-resolution source to the session.
+/// The returned RGBA pixels are the display proxy used by the minimap and old
+/// shader fallback; subsequent preview frames come from the scheduler.
+pub fn editor_preview_attach(
+    session_id: u32,
+    max_edge: u32,
+    scratch_dir: String,
+) -> PreviewTexture {
+    let (source_path, geometry) = match sessions().lock() {
+        Ok(store) => match store.get(&session_id) {
+            Some(session) => (session.source_path.clone(), session.geometry.clone()),
+            None => {
+                return PreviewTexture {
+                    width: 0,
+                    height: 0,
+                    rgba: Vec::new(),
+                    error: Some("editor session is unavailable".into()),
+                }
+            }
+        },
+        Err(_) => {
+            return PreviewTexture {
+                width: 0,
+                height: 0,
+                rgba: Vec::new(),
+                error: Some("editor session storage is unavailable".into()),
+            }
+        }
+    };
+    let bytes = match std::fs::read(&source_path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return PreviewTexture {
+                width: 0,
+                height: 0,
+                rgba: Vec::new(),
+                error: Some(format!("cannot read source: {error}")),
+            }
+        }
+    };
+    let preview = match decode_preview_rgba(&bytes, geometry.exif_orientation, max_edge) {
+        Ok(preview) => preview,
+        Err(error) => {
+            return PreviewTexture {
+                width: 0,
+                height: 0,
+                rgba: Vec::new(),
+                error: Some(error.to_string()),
+            }
+        }
+    };
+    let directory = PathBuf::from(scratch_dir);
+    if let Err(error) = std::fs::create_dir_all(&directory) {
+        return PreviewTexture {
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+            error: Some(format!("cannot create preview scratch: {error}")),
+        };
+    }
+    let source = match PreviewSource::from_srgb_rgba(
+        &geometry,
+        preview.width,
+        preview.height,
+        &preview.rgba,
+        &directory,
+    ) {
+        Ok(source) => Arc::new(source),
+        Err(error) => {
+            return PreviewTexture {
+                width: 0,
+                height: 0,
+                rgba: Vec::new(),
+                error: Some(error.to_string()),
+            }
+        }
+    };
+    let attached = match sessions().lock() {
+        Ok(mut store) => match store.get_mut(&session_id) {
+            Some(session) => {
+                session.preview = Some(source);
+                session.preview_latest.store(0, Ordering::Relaxed);
+                true
+            }
+            None => false,
+        },
+        Err(_) => false,
+    };
+    if !attached {
+        return PreviewTexture {
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+            error: Some("editor session is unavailable".into()),
+        };
+    }
+    PreviewTexture {
+        width: preview.width,
+        height: preview.height,
+        rgba: preview.rgba,
+        error: None,
+    }
+}
+
+/// Render one low-resolution preview frame from the attached immutable source.
+/// A newer generation cancels an older in-flight render through the scheduler.
+pub fn editor_preview_frame(session_id: u32, generation: u64) -> PreviewFrameResult {
+    if generation == 0 {
+        return PreviewFrameResult::error("preview generation must be positive");
+    }
+    let (preview, view, latest) = match sessions().lock() {
+        Ok(store) => match store.get(&session_id) {
+            Some(session) => {
+                let Some(preview) = session.preview.as_ref() else {
+                    return PreviewFrameResult::error("preview source is not attached");
+                };
+                let latest = Arc::clone(&session.preview_latest);
+                let previous = latest.load(Ordering::Relaxed);
+                if generation <= previous {
+                    return PreviewFrameResult::error("preview generation is stale");
+                }
+                latest.store(generation, Ordering::Relaxed);
+                (
+                    Arc::clone(preview),
+                    session.view.clone(),
+                    latest,
+                )
+            }
+            None => return PreviewFrameResult::error("editor session is unavailable"),
+        },
+        Err(_) => return PreviewFrameResult::error("editor session storage is unavailable"),
+    };
+    let cancelled = || latest.load(Ordering::Relaxed) != generation;
+    match preview.render_frame(&view, &cancelled) {
+        Ok(frame) => PreviewFrameResult {
+            width: frame.width,
+            height: frame.height,
+            rgba: frame.rgba,
+            error: None,
+        },
+        Err(error) => PreviewFrameResult::error(error.to_string()),
     }
 }
 

@@ -147,6 +147,21 @@ fn worker_count() -> usize {
         .clamp(1, DEFAULT_EXPORT_WORKERS)
 }
 
+pub(crate) fn create_cpu_backend(
+    geometry: &PanoGeometry,
+    view: &View,
+    plan: OutputPlan,
+    source: Arc<PreparedSource>,
+) -> Box<dyn TileBackend<ExportTileJob, Vec<u8>>> {
+    Box::new(PreparedExportBackend {
+        geometry: Arc::new(geometry.clone()),
+        view: Arc::new(view.clone()),
+        plan,
+        source,
+        workers: worker_count(),
+    })
+}
+
 /// Export through the new prepared-source scheduler.  The output bytes match
 /// the existing CPU pipeline's contract: sRGB8 raw tiles, quality-95 JPEG,
 /// metadata rewrite, and exact cancellation/cleanup behavior.

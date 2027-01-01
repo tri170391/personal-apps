@@ -100,8 +100,41 @@ impl PreparedSource {
             });
         }
         let converter = LinearConverter::new(probe.icc_profile.as_deref())?;
-        let width = decoded.width as usize;
-        let height = decoded.height as usize;
+        Self::from_rgb8_with_converter(geometry, &decoded.rgb, scratch_dir, converter)
+    }
+
+    /// Build a prepared source from an upright, already colour-managed sRGB
+    /// RGB8 image.  Preview proxies use this to share the immutable tile store
+    /// and scheduler with export without JPEG round-tripping the proxy.
+    pub fn from_srgb_rgb(
+        geometry: &PanoGeometry,
+        rgb: &[u8],
+        scratch_dir: &std::path::Path,
+    ) -> Result<Arc<Self>, ImageError> {
+        let width = geometry.source_w as usize;
+        let height = geometry.source_h as usize;
+        let expected = width
+            .checked_mul(height)
+            .and_then(|pixels| pixels.checked_mul(3))
+            .ok_or_else(|| ImageError::Scratch("preview image size overflow".into()))?;
+        if rgb.len() != expected {
+            return Err(ImageError::Scratch(format!(
+                "preview RGB buffer is {} bytes, expected {expected}",
+                rgb.len()
+            )));
+        }
+        let converter = LinearConverter::new(None)?;
+        Self::from_rgb8_with_converter(geometry, rgb, scratch_dir, converter)
+    }
+
+    fn from_rgb8_with_converter(
+        geometry: &PanoGeometry,
+        rgb8: &[u8],
+        scratch_dir: &std::path::Path,
+        converter: LinearConverter,
+    ) -> Result<Arc<Self>, ImageError> {
+        let width = geometry.source_w as usize;
+        let height = geometry.source_h as usize;
         let tiles_x = width.div_ceil(SOURCE_TILE_EDGE);
         let tiles_y = height.div_ceil(SOURCE_TILE_EDGE);
         let path = prepared_temp_path(scratch_dir)?;
@@ -127,7 +160,7 @@ impl PreparedSource {
                 let mut source_rgb = Vec::with_capacity(tile_w * tile_h * 3);
                 for row in 0..tile_h {
                     let start = ((y0 + row) * width + x0) * 3;
-                    source_rgb.extend_from_slice(&decoded.rgb[start..start + tile_w * 3]);
+                    source_rgb.extend_from_slice(&rgb8[start..start + tile_w * 3]);
                 }
                 let linear = converter.convert(&source_rgb)?;
                 let mut bytes = vec![0u8; SOURCE_TILE_BYTES];
@@ -152,8 +185,8 @@ impl PreparedSource {
         guard.armed = false;
         Ok(Arc::new(Self {
             path,
-            width: decoded.width,
-            height: decoded.height,
+            width: width as u32,
+            height: height as u32,
             tiles_x: tiles_x as u32,
             tiles_y: tiles_y as u32,
         }))
