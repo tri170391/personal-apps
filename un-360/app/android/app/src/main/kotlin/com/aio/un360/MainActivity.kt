@@ -1,7 +1,6 @@
 package com.aio.un360
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -32,7 +31,12 @@ class MainActivity : FlutterActivity() {
             pendingGalleryResult = result
             val picker = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Intent(MediaStore.ACTION_PICK_IMAGES).apply {
-                    putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 1)
+                    // Single selection is the photo picker default. A max of 1
+                    // is invalid for EXTRA_PICK_IMAGES_MAX (it is the
+                    // multi-select extra and requires a value above 1);
+                    // passing it makes the picker return multi-select
+                    // ClipData or fail outright on some releases.
+                    type = "image/*"
                 }
             } else {
                 Intent(Intent.ACTION_GET_CONTENT).apply {
@@ -42,7 +46,7 @@ class MainActivity : FlutterActivity() {
             }
             try {
                 startActivityForResult(picker, REQUEST_PICK_IMAGE)
-            } catch (error: ActivityNotFoundException) {
+            } catch (error: Exception) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     try {
                         startActivityForResult(
@@ -53,7 +57,7 @@ class MainActivity : FlutterActivity() {
                             REQUEST_PICK_IMAGE,
                         )
                         return@setMethodCallHandler
-                    } catch (_: ActivityNotFoundException) {
+                    } catch (_: Exception) {
                     }
                 }
                 pendingGalleryResult = null
@@ -71,7 +75,15 @@ class MainActivity : FlutterActivity() {
         val result = pendingGalleryResult
         pendingGalleryResult = null
         if (result == null) return
+        // Single-selection results normally arrive as data.data, but some
+        // picker implementations return the selection as the first ClipData
+        // item instead. Read both shapes so choosing a photo always resolves
+        // to a readable URI.
         val uri = data?.data
+            ?: data?.clipData
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.uri
         if (resultCode != Activity.RESULT_OK || uri == null) {
             result.success(null)
             return
@@ -114,27 +126,31 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun displayName(uri: Uri): String? {
-        return contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (!cursor.moveToFirst()) return@use null
-            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (index < 0) null else cursor.getString(index)
-        }
+        return runCatching {
+            contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index < 0) null else cursor.getString(index)
+            }
+        }.getOrNull()
     }
 
     private fun fallbackName(uri: Uri): String {
-        return when (contentResolver.getType(uri)) {
-            "image/png" -> "gallery.png"
-            "image/webp" -> "gallery.webp"
-            "image/heic" -> "gallery.heic"
-            "image/heif" -> "gallery.heif"
-            else -> "gallery.jpg"
-        }
+        return runCatching { contentResolver.getType(uri) }.getOrNull()?.let { type ->
+            when (type) {
+                "image/png" -> "gallery.png"
+                "image/webp" -> "gallery.webp"
+                "image/heic" -> "gallery.heic"
+                "image/heif" -> "gallery.heif"
+                else -> "gallery.jpg"
+            }
+        } ?: "gallery.jpg"
     }
 
     companion object {
