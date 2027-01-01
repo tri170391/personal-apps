@@ -1034,13 +1034,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PreviewFrameResult dco_decode_preview_frame_result(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return PreviewFrameResult(
       width: dco_decode_u_32(arr[0]),
       height: dco_decode_u_32(arr[1]),
       rgba: dco_decode_list_prim_u_8_strict(arr[2]),
       error: dco_decode_opt_String(arr[3]),
+      mode: dco_decode_opt_String(arr[4]),
+      gpuName: dco_decode_opt_String(arr[5]),
+      gpuBackend: dco_decode_opt_String(arr[6]),
+      gpuDeviceType: dco_decode_opt_String(arr[7]),
+      gpuDriver: dco_decode_opt_String(arr[8]),
+      gpuDriverInfo: dco_decode_opt_String(arr[9]),
+      gpuVendorId: dco_decode_opt_box_autoadd_u_32(arr[10]),
+      gpuDeviceId: dco_decode_opt_box_autoadd_u_32(arr[11]),
+      fallbackReason: dco_decode_opt_String(arr[12]),
+      elapsedMs: dco_decode_u_32(arr[13]),
+      sourceWidth: dco_decode_u_32(arr[14]),
+      sourceHeight: dco_decode_u_32(arr[15]),
     );
   }
 
@@ -1444,11 +1456,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_height = sse_decode_u_32(deserializer);
     var var_rgba = sse_decode_list_prim_u_8_strict(deserializer);
     var var_error = sse_decode_opt_String(deserializer);
+    var var_mode = sse_decode_opt_String(deserializer);
+    var var_gpuName = sse_decode_opt_String(deserializer);
+    var var_gpuBackend = sse_decode_opt_String(deserializer);
+    var var_gpuDeviceType = sse_decode_opt_String(deserializer);
+    var var_gpuDriver = sse_decode_opt_String(deserializer);
+    var var_gpuDriverInfo = sse_decode_opt_String(deserializer);
+    var var_gpuVendorId = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_gpuDeviceId = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_fallbackReason = sse_decode_opt_String(deserializer);
+    var var_elapsedMs = sse_decode_u_32(deserializer);
+    var var_sourceWidth = sse_decode_u_32(deserializer);
+    var var_sourceHeight = sse_decode_u_32(deserializer);
     return PreviewFrameResult(
       width: var_width,
       height: var_height,
       rgba: var_rgba,
       error: var_error,
+      mode: var_mode,
+      gpuName: var_gpuName,
+      gpuBackend: var_gpuBackend,
+      gpuDeviceType: var_gpuDeviceType,
+      gpuDriver: var_gpuDriver,
+      gpuDriverInfo: var_gpuDriverInfo,
+      gpuVendorId: var_gpuVendorId,
+      gpuDeviceId: var_gpuDeviceId,
+      fallbackReason: var_fallbackReason,
+      elapsedMs: var_elapsedMs,
+      sourceWidth: var_sourceWidth,
+      sourceHeight: var_sourceHeight,
     );
   }
 
@@ -1824,6 +1860,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.height, serializer);
     sse_encode_list_prim_u_8_strict(self.rgba, serializer);
     sse_encode_opt_String(self.error, serializer);
+    sse_encode_opt_String(self.mode, serializer);
+    sse_encode_opt_String(self.gpuName, serializer);
+    sse_encode_opt_String(self.gpuBackend, serializer);
+    sse_encode_opt_String(self.gpuDeviceType, serializer);
+    sse_encode_opt_String(self.gpuDriver, serializer);
+    sse_encode_opt_String(self.gpuDriverInfo, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.gpuVendorId, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.gpuDeviceId, serializer);
+    sse_encode_opt_String(self.fallbackReason, serializer);
+    sse_encode_u_32(self.elapsedMs, serializer);
+    sse_encode_u_32(self.sourceWidth, serializer);
+    sse_encode_u_32(self.sourceHeight, serializer);
   }
 
   @protected

@@ -449,17 +449,56 @@ class PreviewFrameResult {
   final int height;
   final Uint8List rgba;
   final String? error;
+  final String? mode;
+  final String? gpuName;
+  final String? gpuBackend;
+  final String? gpuDeviceType;
+  final String? gpuDriver;
+  final String? gpuDriverInfo;
+  final int? gpuVendorId;
+  final int? gpuDeviceId;
+  final String? fallbackReason;
+  final int elapsedMs;
+  final int sourceWidth;
+  final int sourceHeight;
 
   const PreviewFrameResult({
     required this.width,
     required this.height,
     required this.rgba,
     this.error,
+    this.mode,
+    this.gpuName,
+    this.gpuBackend,
+    this.gpuDeviceType,
+    this.gpuDriver,
+    this.gpuDriverInfo,
+    this.gpuVendorId,
+    this.gpuDeviceId,
+    this.fallbackReason,
+    required this.elapsedMs,
+    required this.sourceWidth,
+    required this.sourceHeight,
   });
 
   @override
   int get hashCode =>
-      width.hashCode ^ height.hashCode ^ rgba.hashCode ^ error.hashCode;
+      width.hashCode ^
+      height.hashCode ^
+      rgba.hashCode ^
+      error.hashCode ^
+      mode.hashCode ^
+      gpuName.hashCode ^
+      gpuBackend.hashCode ^
+      gpuDeviceType.hashCode ^
+      gpuDriver.hashCode ^
+      gpuDriverInfo.hashCode ^
+      gpuVendorId.hashCode ^
+      gpuDeviceId.hashCode ^
+      fallbackReason.hashCode ^
+      elapsedMs.hashCode ^
+      sourceWidth.hashCode ^
+      sourceHeight.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -469,5 +508,17 @@ class PreviewFrameResult {
           width == other.width &&
           height == other.height &&
           rgba == other.rgba &&
-          error == other.error;
+          error == other.error &&
+          mode == other.mode &&
+          gpuName == other.gpuName &&
+          gpuBackend == other.gpuBackend &&
+          gpuDeviceType == other.gpuDeviceType &&
+          gpuDriver == other.gpuDriver &&
+          gpuDriverInfo == other.gpuDriverInfo &&
+          gpuVendorId == other.gpuVendorId &&
+          gpuDeviceId == other.gpuDeviceId &&
+          fallbackReason == other.fallbackReason &&
+          elapsedMs == other.elapsedMs &&
+          sourceWidth == other.sourceWidth &&
+          sourceHeight == other.sourceHeight;
 }
