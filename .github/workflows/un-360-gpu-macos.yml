@@ -2,13 +2,17 @@ name: Un-360 GPU macOS check
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "un-360/core/**"
+      - ".github/workflows/un-360-gpu-macos.yml"
 
 permissions:
   contents: read
 
 jobs:
   gpu:
-    runs-on: macos-13
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - name: Checkout repository
