@@ -27,11 +27,14 @@ impl std::error::Error for GpuInitError {}
 impl GpuContext {
     /// Request a high-performance adapter and a default device.
     pub fn new() -> Result<Self, GpuInitError> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+        let instance = wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        );
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: None,
             force_fallback_adapter: false,
+            ..Default::default()
         }))
         .map_err(|error| GpuInitError(format!("no GPU adapter: {error}")))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -150,6 +153,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         receiver.recv().expect("GPU map callback missing").expect("GPU map failed");
         let result: Vec<u32> = slice
             .get_mapped_range()
+            .expect("GPU buffer mapping is not readable")
             .chunks_exact(4)
             .map(|chunk| u32::from_le_bytes(chunk.try_into().expect("four bytes")))
             .collect();

@@ -17,7 +17,7 @@ use crate::jpeg::{probe_jpeg, JpegError};
 use crate::metadata::{rewrite_jpeg_metadata, MetadataError};
 use crate::resample::{
     needed_source_rect, render_ewa_region_with_source_progress, render_ewa_rows_with_source_progress,
-    render_ewa_with_source_progress, LinearSource, PrefilterLevel, ResampleError,
+    LinearSource, PrefilterLevel, ResampleError,
 };
 use crate::view::{OutputPlan, View};
 use crate::LinearImage;
