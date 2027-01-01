@@ -152,8 +152,9 @@ mod tests {
         let w = f64::from(profile.output.canvas_width);
         let h = f64::from(profile.output.canvas_height);
         let step = profile.output_scale_px_per_rad();
-        let right = canvas_point_to_lens(&profile, w * 0.5 + 100.0 * step, h * 0.5).unwrap();
-        let up = canvas_point_to_lens(&profile, w * 0.5, h * 0.5 - 100.0 * step).unwrap();
+        let offset = 100.0_f64.to_radians() * step;
+        let right = canvas_point_to_lens(&profile, w * 0.5 + offset, h * 0.5).unwrap();
+        let up = canvas_point_to_lens(&profile, w * 0.5, h * 0.5 - offset).unwrap();
         assert!(right.u > 4128.0 && (right.v - 3096.0).abs() < 1e-9);
         assert!(up.v < 3096.0 && (up.u - 4128.0).abs() < 1e-9);
         let d = 100.0_f64.to_radians();
