@@ -543,6 +543,9 @@ class _EditorScreenState extends State<EditorScreen> {
     ColorScheme scheme,
     TextTheme textTheme,
   ) {
+    if (_isCylindrical) {
+      return _buildCylindricalFovSection(context, scheme, textTheme);
+    }
     final minimum = _state.minFocal35Mm;
     final maximum = _state.maxFocal35Mm;
     final hasRange = minimum.isFinite &&
@@ -597,6 +600,64 @@ class _EditorScreenState extends State<EditorScreen> {
               style: textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        _infoRow(
+          scheme,
+          textTheme,
+          'Field of view',
+          '${_state.hfovDeg.toStringAsFixed(1)}° × ${_state.vfovDeg.toStringAsFixed(1)}°',
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCylindricalFovSection(
+    BuildContext context,
+    ColorScheme scheme,
+    TextTheme textTheme,
+  ) {
+    final minimum = _state.minHfovDeg;
+    final maximum = _state.maxHfovDeg;
+    final hasRange = minimum.isFinite &&
+        maximum.isFinite &&
+        minimum > 0 &&
+        maximum > minimum;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _panelLabel(scheme, textTheme, 'HORIZONTAL FIELD OF VIEW'),
+        const SizedBox(height: 8),
+        Text(
+          '${_state.hfovDeg.toStringAsFixed(1)}°',
+          style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        Text(
+          'Cylindrical crop',
+          style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 2),
+        SliderTheme(
+          data: _compactSliderTheme(context),
+          child: Slider(
+            value: hasRange ? _cylindricalFovT() : 0.5,
+            min: 0,
+            max: 1,
+            onChanged: hasRange ? _setCylindricalFov : null,
+          ),
+        ),
+        Row(
+          children: [
+            Text(
+              'Wide',
+              style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            const Spacer(),
+            Text(
+              'Narrow',
+              style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
         ),
@@ -782,6 +843,42 @@ class _EditorScreenState extends State<EditorScreen> {
       _state = state;
       _footprint = footprint;
     });
+  }
+
+  void _setCylindricalFov(double t) {
+    final minimum = _state.minHfovDeg;
+    final maximum = _state.maxHfovDeg;
+    final current = _state.hfovDeg;
+    if (!minimum.isFinite ||
+        !maximum.isFinite ||
+        minimum <= 0 ||
+        maximum <= minimum ||
+        !current.isFinite ||
+        current <= 0 ||
+        !t.isFinite) {
+      return;
+    }
+    final target = (minimum * math.pow(maximum / minimum, t)).toDouble();
+    if (target <= 0 || !target.isFinite) return;
+    _apply(
+      editorZoom(sessionId: widget.sessionId, factor: current / target),
+    );
+  }
+
+  double _cylindricalFovT() {
+    final minimum = _state.minHfovDeg;
+    final maximum = _state.maxHfovDeg;
+    final current = _state.hfovDeg;
+    if (!minimum.isFinite ||
+        !maximum.isFinite ||
+        minimum <= 0 ||
+        maximum <= minimum ||
+        !current.isFinite ||
+        current <= 0) {
+      return 0.5;
+    }
+    final t = math.log(current / minimum) / math.log(maximum / minimum);
+    return t.clamp(0.0, 1.0).toDouble();
   }
 
   void _setFocal(double t) {
@@ -1003,12 +1100,13 @@ class _EditorScreenState extends State<EditorScreen> {
                       'Output',
                       '${_state.outputW} × ${_state.outputH} px',
                     ),
-                    _infoRow(
-                      scheme,
-                      textTheme,
-                      'Focal length',
-                      '${_formatFocal(_state.focal35Mm)} mm · 35 mm equivalent',
-                    ),
+                    if (_state.focal35Mm > 0)
+                      _infoRow(
+                        scheme,
+                        textTheme,
+                        'Focal length',
+                        '${_formatFocal(_state.focal35Mm)} mm · 35 mm equivalent',
+                      ),
                     _infoRow(
                       scheme,
                       textTheme,

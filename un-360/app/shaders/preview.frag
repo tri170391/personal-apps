@@ -20,7 +20,8 @@ void main() {
 
     vec3 camera;
     if (uOrigin.w > 0.5) {
-        float hfov = 2.0 * atan(uTanHalfHfov);
+        // Cylindrical passes the actual horizontal FOV; rectilinear passes tan(hFOV/2).
+        float hfov = uTanHalfHfov;
         float longitude = u * hfov * 0.5;
         float latitude = v * (hfov / aspect) * 0.5;
         camera = vec3(

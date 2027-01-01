@@ -756,6 +756,32 @@ mod tests {
     }
 
     #[test]
+    fn cylindrical_plan_allows_hfov_over_180() {
+        let geometry = full_geometry();
+        let view = View::from_euler(0.0, 0.0, 0.0, 200.0_f64.to_radians(), Aspect::R16x9)
+            .with_projection(Projection::Cylindrical);
+        let plan = geometry.plan_output(&view).expect("wide cylindrical plan");
+        assert_eq!(plan.width, 4432);
+        assert_eq!(plan.height, 2493);
+        let initial = hfov_from_35mm_equiv(24.0, Aspect::R16x9).unwrap();
+        let maximum = geometry.max_output_hfov(
+            Aspect::R16x9,
+            initial,
+            (359.99_f64).to_radians(),
+        );
+        assert!(maximum > 180.0_f64.to_radians());
+        assert!(maximum < 359.99_f64.to_radians());
+        assert!(geometry
+            .plan_output(&View::from_euler(0.0, 0.0, 0.0, maximum, Aspect::R16x9)
+                .with_projection(Projection::Cylindrical))
+            .is_some());
+        assert!(geometry
+            .plan_output(&View::from_euler(0.0, 0.0, 0.0, maximum + 1e-5, Aspect::R16x9)
+                .with_projection(Projection::Cylindrical))
+            .is_none());
+    }
+
+    #[test]
     fn square_plan_stays_square() {
         let geometry = full_geometry();
         let view = View::from_euler(0.0, 0.0, 0.0, 60.0_f64.to_radians(), Aspect::R1x1);

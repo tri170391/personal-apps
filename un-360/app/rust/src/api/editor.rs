@@ -17,6 +17,7 @@ use un360_core::{
 const DEFAULT_FOCAL_35MM: f64 = 24.0;
 const MIN_HFOV_DEG: f64 = 1.0;
 const MAX_HFOV_DEG: f64 = 179.99;
+const MAX_CYLINDRICAL_HFOV_DEG: f64 = 359.99;
 
 #[derive(Debug, Clone)]
 pub struct EditorState {
@@ -125,14 +126,20 @@ fn view_is_exportable(geometry: &PanoGeometry, view: &View) -> bool {
     geometry.is_fully_covered(view) && geometry.plan_output(view).is_some()
 }
 
-/// The fixed top end is only a safety guard just below 180 degrees. The actual
-/// upper limit comes from the max-detail output plan. Plans may exceed the
-/// 100 MP export sanity limit; exports above it are still refused before decode.
+/// The fixed top end is only a safety guard: just below 180 degrees for
+/// rectilinear, and just below 360 degrees for cylindrical (where the core
+/// also enforces a vertical FOV below 180). The actual upper limit comes from
+/// the max-detail output plan. Plans may exceed the 100 MP export sanity
+/// limit; exports above it are still refused before decode.
 fn max_exportable_hfov(geometry: &PanoGeometry, initial: &View) -> f64 {
+    let hard_max_deg = match initial.projection {
+        Projection::Rectilinear => MAX_HFOV_DEG,
+        Projection::Cylindrical => MAX_CYLINDRICAL_HFOV_DEG,
+    };
     geometry.max_output_hfov(
         initial.aspect,
         initial.hfov_rad,
-        MAX_HFOV_DEG.to_radians(),
+        hard_max_deg.to_radians(),
     )
 }
 
@@ -424,7 +431,10 @@ pub fn editor_set_focal(session_id: u32, focal_35mm: f64) -> EditorStateResult {
 }
 
 /// Set all view parameters. The horizon correction is in the same sign
-/// convention as the horizon bar. The aspect ratio is fixed for the session.
+/// convention as the horizon bar. The aspect ratio and projection are fixed
+/// for the session. A zero `focal_35mm` keeps the current horizontal FOV;
+/// this is used by precise yaw/pitch controls when a wide cylindrical view
+/// has no finite 35 mm-equivalent focal.
 #[flutter_rust_bridge::frb(sync)]
 pub fn editor_set_view(
     session_id: u32,
@@ -437,9 +447,9 @@ pub fn editor_set_view(
         || !pitch_deg.is_finite()
         || !horizon_correction_deg.is_finite()
         || !focal_35mm.is_finite()
-        || focal_35mm <= 0.0
+        || focal_35mm < 0.0
     {
-        return EditorStateResult::error("view values must be finite; focal length must be positive");
+        return EditorStateResult::error("view values must be finite; focal length must not be negative");
     }
     let mut store = match sessions().lock() {
         Ok(store) => store,
@@ -448,14 +458,19 @@ pub fn editor_set_view(
     let Some(session) = store.get_mut(&session_id) else {
         return EditorStateResult::error("editor session is not open");
     };
-    let Some(hfov) = hfov_from_35mm_equiv(focal_35mm, session.aspect) else {
-        return EditorStateResult::error("cannot derive a field of view from that focal length");
+    let hfov = if focal_35mm == 0.0 {
+        session.view.hfov_rad
+    } else {
+        let Some(hfov) = hfov_from_35mm_equiv(focal_35mm, session.aspect) else {
+            return EditorStateResult::error("cannot derive a field of view from that focal length");
+        };
+        clamp_hfov(session, hfov)
     };
     let target = View::from_euler(
         yaw_deg.to_radians(),
         pitch_deg.clamp(-90.0, 90.0).to_radians(),
         -horizon_correction_deg.to_radians(),
-        clamp_hfov(session, hfov),
+        hfov,
         session.aspect,
     )
     .with_projection(session.view.projection);

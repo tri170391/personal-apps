@@ -31,7 +31,11 @@ class PreviewPainter extends CustomPainter {
     shader.setFloat(3, state.quatY);
     shader.setFloat(4, state.quatZ);
     shader.setFloat(5, state.quatW);
-    shader.setFloat(6, math.tan(state.hfovDeg * math.pi / 360.0));
+    final hfovRadians = state.hfovDeg * math.pi / 180.0;
+    shader.setFloat(
+      6,
+      cylindrical ? hfovRadians : math.tan(hfovRadians / 2.0),
+    );
     shader.setFloat(7, summary.fullW);
     shader.setFloat(8, summary.fullH);
     shader.setFloat(9, summary.cropW);
