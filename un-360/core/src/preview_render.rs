@@ -18,7 +18,7 @@ use crate::render::{render_tiles, TileBackend};
 use crate::resample::{view_uses_prefilter, PrefilterLevel, ResampleError};
 use crate::view::{OutputPlan, Projection, View};
 
-const PREVIEW_MAX_WIDTH: u32 = 768;
+pub const PREVIEW_MAX_WIDTH: u32 = 768;
 
 /// Immutable preview-resolution source used by the frame scheduler.
 pub struct PreviewSource {

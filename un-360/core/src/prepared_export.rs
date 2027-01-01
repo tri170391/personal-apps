@@ -182,7 +182,13 @@ pub fn export_jpeg_prepared(
         .plan_output(view)
         .ok_or(ImageError::Resample(ResampleError::NoOutputPlan))?;
     validate_output_dimensions(plan.width, plan.height)?;
-    let prepared = PreparedSource::from_jpeg(geometry, source_jpeg, scratch_dir)?;
+    let prepared = PreparedSource::from_jpeg_with_progress(
+        geometry,
+        source_jpeg,
+        scratch_dir,
+        &mut |fraction| progress(fraction * 0.25),
+        cancelled,
+    )?;
     if cancelled() {
         return Err(ImageError::Cancelled);
     }
@@ -310,7 +316,13 @@ pub fn export_jpeg_prepared_auto(
         .plan_output(view)
         .ok_or(ImageError::Resample(ResampleError::NoOutputPlan))?;
     validate_output_dimensions(plan.width, plan.height)?;
-    let prepared = PreparedSource::from_jpeg(geometry, source_jpeg, scratch_dir)?;
+    let prepared = PreparedSource::from_jpeg_with_progress(
+        geometry,
+        source_jpeg,
+        scratch_dir,
+        &mut |fraction| progress(fraction * 0.25),
+        cancelled,
+    )?;
     if cancelled() {
         return Err(ImageError::Cancelled);
     }

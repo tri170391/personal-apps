@@ -43,7 +43,7 @@ class _ExportProgressDialogState extends State<_ExportProgressDialog> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _poll();
-      _timer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      _timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
         _poll();
       });
     });

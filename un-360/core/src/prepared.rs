@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crate::colour::LinearConverter;
 use crate::gpano::PanoGeometry;
 use crate::imageio::{
-    area_weights, decode_upright_jpeg, prefilter_levels_for, ImageError,
+    area_weights, decode_upright_jpeg_with_progress, prefilter_levels_for, ImageError,
     PREFILTER_BAND_BYTES, PREFILTER_BAND_ROWS,
 };
 use crate::jpeg::probe_jpeg;
@@ -84,13 +84,43 @@ impl PreparedSource {
         source_jpeg: &[u8],
         scratch_dir: &std::path::Path,
     ) -> Result<Arc<Self>, ImageError> {
+        Self::from_jpeg_with_progress(
+            geometry,
+            source_jpeg,
+            scratch_dir,
+            &mut |_| {},
+            &|| false,
+        )
+    }
+
+    /// Decode, orient, colour-manage and tile a JPEG, reporting preparation
+    /// progress (0..=1) and polling cancellation while decoding and tiling.
+    pub(crate) fn from_jpeg_with_progress(
+        geometry: &PanoGeometry,
+        source_jpeg: &[u8],
+        scratch_dir: &std::path::Path,
+        progress: &mut dyn FnMut(f32),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Arc<Self>, ImageError> {
+        if cancelled() {
+            return Err(ImageError::Cancelled);
+        }
+        progress(0.0);
         let probe = probe_jpeg(source_jpeg)?;
         let orientation = if geometry.exif_orientation == 0 {
             1
         } else {
             geometry.exif_orientation
         };
-        let decoded = decode_upright_jpeg(source_jpeg, orientation)?;
+        let decoded = decode_upright_jpeg_with_progress(
+            source_jpeg,
+            orientation,
+            &mut |fraction| progress(fraction * 0.75),
+            cancelled,
+        )?;
+        if cancelled() {
+            return Err(ImageError::Cancelled);
+        }
         if decoded.width != geometry.source_w || decoded.height != geometry.source_h {
             return Err(ImageError::DimensionMismatch {
                 actual_w: decoded.width,
@@ -100,7 +130,14 @@ impl PreparedSource {
             });
         }
         let converter = LinearConverter::new(probe.icc_profile.as_deref())?;
-        Self::from_rgb8_with_converter(geometry, &decoded.rgb, scratch_dir, converter)
+        Self::from_rgb8_with_converter(
+            geometry,
+            &decoded.rgb,
+            scratch_dir,
+            converter,
+            &mut |fraction| progress(0.75 + fraction * 0.25),
+            cancelled,
+        )
     }
 
     /// Build a prepared source from an upright, already colour-managed sRGB
@@ -124,7 +161,14 @@ impl PreparedSource {
             )));
         }
         let converter = LinearConverter::new(None)?;
-        Self::from_rgb8_with_converter(geometry, rgb, scratch_dir, converter)
+        Self::from_rgb8_with_converter(
+            geometry,
+            rgb,
+            scratch_dir,
+            converter,
+            &mut |_| {},
+            &|| false,
+        )
     }
 
     fn from_rgb8_with_converter(
@@ -132,6 +176,8 @@ impl PreparedSource {
         rgb8: &[u8],
         scratch_dir: &std::path::Path,
         converter: LinearConverter,
+        progress: &mut dyn FnMut(f32),
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Arc<Self>, ImageError> {
         let width = geometry.source_w as usize;
         let height = geometry.source_h as usize;
@@ -151,8 +197,15 @@ impl PreparedSource {
         file.set_len(expected_len)
             .map_err(|error| ImageError::Scratch(error.to_string()))?;
 
+        if cancelled() {
+            return Err(ImageError::Cancelled);
+        }
+        let total_tiles = tiles_x * tiles_y;
         for tile_y in 0..tiles_y {
             for tile_x in 0..tiles_x {
+                if cancelled() {
+                    return Err(ImageError::Cancelled);
+                }
                 let x0 = tile_x * SOURCE_TILE_EDGE;
                 let y0 = tile_y * SOURCE_TILE_EDGE;
                 let tile_w = (width - x0).min(SOURCE_TILE_EDGE);
@@ -178,8 +231,16 @@ impl PreparedSource {
                     .map_err(|error| ImageError::Scratch(error.to_string()))?;
                 file.write_all(&bytes)
                     .map_err(|error| ImageError::Scratch(error.to_string()))?;
+                progress(
+                    ((tile_y * tiles_x + tile_x + 1) as f32 / total_tiles.max(1) as f32)
+                        .min(1.0),
+                );
             }
         }
+        if cancelled() {
+            return Err(ImageError::Cancelled);
+        }
+        progress(1.0);
         file.flush()
             .map_err(|error| ImageError::Scratch(error.to_string()))?;
         guard.armed = false;
@@ -525,6 +586,7 @@ mod tests {
     use crate::colour::LinearConverter;
     use crate::imageio::encode_jpeg_v1;
     use crate::imageio::decode_upright_jpeg;
+    use crate::imageio::ImageError;
     use crate::gpano::{Pose, ValidationState};
     use crate::jpeg::probe_jpeg;
     use crate::resample::LinearImage;
@@ -598,6 +660,53 @@ mod tests {
         drop(reader);
         drop(source);
         assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn prepared_source_reports_progress_and_observes_cancellation() {
+        let width = 320usize;
+        let height = 160usize;
+        let mut image = LinearImage::new(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                image.pixels[y * width + x] = [
+                    (x as f32 + 1.0) / width as f32,
+                    (y as f32 + 1.0) / height as f32,
+                    0.25,
+                ];
+            }
+        }
+        let jpeg = encode_jpeg_v1(&image).unwrap();
+        let geometry = geometry_for(width as u32, height as u32);
+        let directory = test_directory("progress");
+        let mut fractions = Vec::new();
+        let source = PreparedSource::from_jpeg_with_progress(
+            &geometry,
+            &jpeg,
+            &directory,
+            &mut |fraction| fractions.push(fraction),
+            &|| false,
+        )
+        .unwrap();
+        assert!(!fractions.is_empty());
+        assert!(fractions.iter().all(|&fraction| (0.0..=1.0).contains(&fraction)));
+        assert!(fractions
+            .windows(2)
+            .all(|pair| pair[1] >= pair[0]));
+        assert_eq!(fractions.last().copied(), Some(1.0));
+        assert!(fractions.iter().any(|&fraction| fraction > 0.0 && fraction < 1.0));
+        drop(source);
+        let _ = std::fs::remove_dir_all(&directory);
+
+        let cancelled = PreparedSource::from_jpeg_with_progress(
+            &geometry,
+            &jpeg,
+            &directory,
+            &mut |_| {},
+            &|| true,
+        );
+        assert!(matches!(cancelled, Err(ImageError::Cancelled)));
         let _ = std::fs::remove_dir_all(&directory);
     }
 

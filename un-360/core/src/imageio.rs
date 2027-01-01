@@ -86,11 +86,46 @@ pub struct DecodedImage {
 
 /// Decode an 8-bit JPEG and apply EXIF Orientation so the result is upright.
 pub fn decode_upright_jpeg(bytes: &[u8], orientation: u16) -> Result<DecodedImage, ImageError> {
-    let (width, height, rgb) = decode_jpeg_rgb(bytes)?;
-    apply_orientation(DecodedImage { width, height, rgb }, orientation)
+    decode_upright_jpeg_with_progress(bytes, orientation, &mut |_| {}, &|| false)
 }
 
-fn decode_jpeg_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), ImageError> {
+/// Decode an upright JPEG while reporting source-decode progress.
+///
+/// Progress covers decoding and orientation (0..=1) and is reported in bands
+/// of scanlines so long full-resolution decodes can update the export dialog
+/// and poll for cancellation.
+pub(crate) fn decode_upright_jpeg_with_progress(
+    bytes: &[u8],
+    orientation: u16,
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<DecodedImage, ImageError> {
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(0.0);
+    let (width, height, rgb) = decode_jpeg_rgb(
+        bytes,
+        &mut |fraction| progress(fraction * 0.9),
+        cancelled,
+    )?;
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(0.9);
+    let image = apply_orientation(DecodedImage { width, height, rgb }, orientation)?;
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(1.0);
+    Ok(image)
+}
+
+fn decode_jpeg_rgb(
+    bytes: &[u8],
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(u32, u32, Vec<u8>), ImageError> {
     let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut decoder =
             mozjpeg::Decompress::new_mem(bytes).map_err(|e| ImageError::Decode(e.to_string()))?;
@@ -99,9 +134,24 @@ fn decode_jpeg_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), ImageError> {
         let width = started.width() as u32;
         let height = started.height() as u32;
         validate_decode_dimensions(width, height)?;
-        let rgb = started
-            .read_scanlines::<u8>()
-            .map_err(|e| ImageError::Decode(e.to_string()))?;
+        let width_usize = width as usize;
+        let height_usize = height as usize;
+        let line_width = width_usize * 3;
+        let mut rgb = vec![0u8; line_width * height_usize];
+        const DECODE_BAND_ROWS: usize = 32;
+        let mut row = 0usize;
+        while row < height_usize {
+            if cancelled() {
+                return Err(ImageError::Cancelled);
+            }
+            let rows = DECODE_BAND_ROWS.min(height_usize - row);
+            let start = row * line_width;
+            started
+                .read_scanlines_into::<u8>(&mut rgb[start..start + rows * line_width])
+                .map_err(|e| ImageError::Decode(e.to_string()))?;
+            row += rows;
+            progress(row as f32 / height_usize as f32);
+        }
         started
             .finish()
             .map_err(|e| ImageError::Decode(e.to_string()))?;

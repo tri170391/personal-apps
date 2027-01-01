@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use un360_core::{
     decode_preview_rgba, export_jpeg_prepared_auto, export_jpeg_with_progress_scratch,
     focal_35mm_equiv_from_hfov, hfov_from_35mm_equiv, Aspect, PanoGeometry, PreviewSource,
-    Projection, SourcePoint, View,
+    Projection, SourcePoint, View, PREVIEW_MAX_WIDTH,
 };
 use un360_core::gpu::GpuAdapterInfo;
 use crate::api::preview::PreviewTexture;
@@ -94,6 +94,7 @@ struct Session {
     view: View,
     home: View,
     max_hfov_rad: f64,
+    min_hfov_rad: f64,
     preview: Option<Arc<PreviewSource>>,
     preview_latest: Arc<AtomicU64>,
 }
@@ -115,7 +116,7 @@ fn hfov_limits_rad() -> (f64, f64) {
 }
 
 fn clamp_hfov(session: &Session, hfov: f64) -> f64 {
-    hfov.clamp(MIN_HFOV_DEG.to_radians(), session.max_hfov_rad)
+    hfov.clamp(session.min_hfov_rad, session.max_hfov_rad)
 }
 
 fn with_hfov(view: &View, hfov: f64) -> View {
@@ -190,7 +191,7 @@ fn initial_fitted_view(
 fn state_for(session_id: u32, session: &Session) -> EditorState {
     let (yaw, pitch, roll) = session.view.yaw_pitch_roll_rad();
     let plan = session.geometry.plan_output(&session.view);
-    let min_hfov = MIN_HFOV_DEG.to_radians();
+    let min_hfov = session.min_hfov_rad;
     let max_hfov = session.max_hfov_rad;
     let min_focal = focal_35mm_equiv_from_hfov(max_hfov, session.aspect).unwrap_or(0.0);
     let max_focal = focal_35mm_equiv_from_hfov(min_hfov, session.aspect).unwrap_or(0.0);
@@ -284,6 +285,11 @@ pub fn editor_open(path: String, aspect: String) -> EditorOpenResult {
             }
         }
     };
+    let native_detail_hfov = geometry
+        .native_detail_min_hfov(projection, PREVIEW_MAX_WIDTH)
+        .unwrap_or(MIN_HFOV_DEG.to_radians())
+        .max(MIN_HFOV_DEG.to_radians());
+    let min_hfov_rad = initial.hfov_rad.min(native_detail_hfov);
     let max_hfov_rad = max_exportable_hfov(&geometry, &initial);
     let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     let session = Session {
@@ -293,6 +299,7 @@ pub fn editor_open(path: String, aspect: String) -> EditorOpenResult {
         view: initial.clone(),
         home: initial,
         max_hfov_rad,
+        min_hfov_rad,
         preview: None,
         preview_latest: Arc::new(AtomicU64::new(0)),
     };

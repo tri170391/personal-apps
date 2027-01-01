@@ -600,6 +600,35 @@ impl PanoGeometry {
         }
         low
     }
+
+    /// Horizontal FOV at which a frame `frame_width` pixels wide reaches
+    /// the source's native center pixel density (1:1). Zooming in any farther
+    /// upsamples the source at the frame center. This is the source-density
+    /// half of the center-native planning condition, applied to the preview
+    /// frame width instead of the export plan width.
+    pub fn native_detail_min_hfov(
+        &self,
+        projection: Projection,
+        frame_width: u32,
+    ) -> Option<f64> {
+        if frame_width == 0 {
+            return None;
+        }
+        let source_density = self.full_w / (2.0 * PI);
+        if !source_density.is_finite() || source_density <= 0.0 {
+            return None;
+        }
+        let width = frame_width as f64;
+        let hfov = match projection {
+            Projection::Rectilinear => 2.0 * (width / (2.0 * source_density)).atan(),
+            Projection::Cylindrical => width / source_density,
+        };
+        if hfov.is_finite() && hfov > 0.0 {
+            Some(hfov)
+        } else {
+            None
+        }
+    }
 }
 
 /// Horizontal field of view for a 35 mm-equivalent focal length (diagonal
@@ -824,6 +853,22 @@ mod tests {
             geometry.max_output_hfov(Aspect::R16x9, initial, hard_max, Projection::Rectilinear),
             hard_max
         );
+    }
+
+    #[test]
+    fn native_detail_min_hfov_makes_the_preview_frame_one_to_one() {
+        let geometry = full_geometry();
+        let source_density = geometry.full_w / (2.0 * PI);
+        for projection in [Projection::Rectilinear, Projection::Cylindrical] {
+            let hfov = geometry
+                .native_detail_min_hfov(projection, 768)
+                .expect("native detail limit");
+            let view = View::from_euler(0.0, 0.0, 0.0, hfov, Aspect::R16x9)
+                .with_projection(projection);
+            let plan = geometry.plan_output(&view).expect("native plan");
+            assert_eq!(plan.width, 768);
+            approx(plan.focal_px, source_density, 1e-6);
+        }
     }
 
     #[test]

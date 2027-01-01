@@ -523,6 +523,13 @@ class _EditorScreenState extends State<EditorScreen> {
             icon: Icon(_showGrid ? Icons.grid_on : Icons.grid_off),
           ),
           const SizedBox(width: 4),
+          IconButton(
+            onPressed: _exporting ? null : _resetView,
+            tooltip: 'Reset view',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.restart_alt),
+          ),
+          const SizedBox(width: 4),
           _buildPreviewModeButton(context),
         ],
       ),

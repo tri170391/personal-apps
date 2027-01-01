@@ -32,7 +32,7 @@ pub use imageio::{
 };
 pub use prepared_export::{export_jpeg_prepared, export_jpeg_prepared_auto};
 pub use auto_render::RenderBackendReport;
-pub use preview_render::{PreviewFrame, PreviewSource};
+pub use preview_render::{PreviewFrame, PreviewSource, PREVIEW_MAX_WIDTH};
 pub use resample::{
     ewa_lanczos_sharp_weight, jinc, render_ewa, render_ewa_with_progress, EWA_LANCZOS_SHARP_BLUR,
     EWA_LANCZOS_SHARP_SUPPORT, JINC_FIRST_ZERO, JINC_THIRD_ZERO, LinearImage,
