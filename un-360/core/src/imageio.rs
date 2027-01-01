@@ -167,7 +167,7 @@ fn validate_decode_dimensions(width: u32, height: u32) -> Result<(), ImageError>
     Ok(())
 }
 
-fn validate_output_dimensions(width: u32, height: u32) -> Result<(), ImageError> {
+pub(crate) fn validate_output_dimensions(width: u32, height: u32) -> Result<(), ImageError> {
     if width as u64 * height as u64 > MAX_OUTPUT_PIXELS {
         return Err(ImageError::OutputTooLarge {
             width,
@@ -1056,7 +1056,7 @@ impl LinearSource for LinearTileCache {
     }
 }
 
-fn linear_to_srgb8(value: f32) -> u8 {
+pub(crate) fn linear_to_srgb8(value: f32) -> u8 {
     let value = value.clamp(0.0, 1.0) as f64;
     let encoded = if value <= 0.003_130_8 {
         12.92 * value
@@ -1081,7 +1081,7 @@ pub fn encode_jpeg_v1(image: &LinearImage) -> Result<Vec<u8>, ImageError> {
     finish_jpeg_encoder_v1(started)
 }
 
-fn start_jpeg_encoder_v1(
+pub(crate) fn start_jpeg_encoder_v1(
     width: usize,
     height: usize,
 ) -> Result<mozjpeg::compress::CompressStarted<Vec<u8>>, ImageError> {
@@ -1121,7 +1121,7 @@ fn start_jpeg_encoder_v1(
     }
 }
 
-fn write_jpeg_scanlines_v1(
+pub(crate) fn write_jpeg_scanlines_v1(
     started: &mut mozjpeg::compress::CompressStarted<Vec<u8>>,
     rgb: &[u8],
 ) -> Result<(), ImageError> {
@@ -1135,7 +1135,7 @@ fn write_jpeg_scanlines_v1(
     }
 }
 
-fn finish_jpeg_encoder_v1(
+pub(crate) fn finish_jpeg_encoder_v1(
     started: mozjpeg::compress::CompressStarted<Vec<u8>>,
 ) -> Result<Vec<u8>, ImageError> {
     let finished = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

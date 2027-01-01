@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use un360_core::{
-    export_jpeg_with_progress_scratch, focal_35mm_equiv_from_hfov, hfov_from_35mm_equiv,
-    Aspect, PanoGeometry, Projection, SourcePoint, View,
+    export_jpeg_prepared, export_jpeg_with_progress_scratch, focal_35mm_equiv_from_hfov,
+    hfov_from_35mm_equiv, Aspect, PanoGeometry, Projection, SourcePoint, View,
 };
 
 const DEFAULT_FOCAL_35MM: f64 = 24.0;
@@ -757,15 +757,38 @@ pub fn editor_export_start(session_id: u32, output_path: String) -> ExportStartR
                 std::fs::create_dir_all(parent)
                     .map_err(|error| format!("cannot create output directory: {error}"))?;
             }
-            let scratch_dir = final_path.parent().map(Path::to_path_buf);
-            let rendered = export_jpeg_with_progress_scratch(
+            let scratch_dir = final_path.parent().unwrap_or_else(|| Path::new("."));
+            let prepared = export_jpeg_prepared(
                 &geometry,
                 &view,
                 &bytes,
-                scratch_dir.as_deref(),
+                scratch_dir,
                 &mut progress,
                 &|| cancel.load(Ordering::Relaxed),
             );
+            // The prepared-source pipeline is the new default. Keep the
+            // established streaming path as a compatibility fallback during
+            // migration; cancellation still stops both paths.
+            let rendered: Result<Vec<u8>, String> = match prepared {
+                Ok(encoded) => Ok(encoded),
+                Err(prepared_error) if cancel.load(Ordering::Relaxed) => {
+                    Err(prepared_error.to_string())
+                }
+                Err(prepared_error) => {
+                    update("Fallback render", 0.05);
+                    export_jpeg_with_progress_scratch(
+                        &geometry,
+                        &view,
+                        &bytes,
+                        Some(scratch_dir),
+                        &mut progress,
+                        &|| cancel.load(Ordering::Relaxed),
+                    )
+                    .map_err(|legacy_error| {
+                        prepared_error.to_string() + "; fallback: " + &legacy_error.to_string()
+                    })
+                }
+            };
             let encoded = match rendered {
                 Ok(encoded) => encoded,
                 Err(_) if cancel.load(Ordering::Relaxed) => return Ok((0, true)),
