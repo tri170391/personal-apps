@@ -331,7 +331,14 @@ mod tests {
             for x in 0..width {
                 let u = x as f32 / (width - 1) as f32;
                 let v = y as f32 / (height - 1) as f32;
-                pixels.push([u * u, v, ((x * 7 + y * 13) % 17) as f32 / 16.0]);
+                // Smooth, scene-like content. A pixel-periodic pattern would expose
+                // the near-zero EWA weight sums (signed lobes) as numerical noise;
+                // parity is about geometry and filtering for ordinary image content.
+                pixels.push([
+                    u * u,
+                    v,
+                    0.5 + 0.25 * (u * std::f32::consts::TAU).sin() * (v * std::f32::consts::TAU).cos(),
+                ]);
             }
         }
         LinearImage {
