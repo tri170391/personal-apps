@@ -44,26 +44,14 @@ jobs:
           vulkaninfo --summary
 
       - name: Tests
-        run: cargo test --manifest-path GPanoR/Cargo.toml --workspace --all-targets
+        run: cargo test --locked --manifest-path GPanoR/Cargo.toml --workspace --all-targets
         env:
           GPANOR_REQUIRE_GPU: "1"
 
       - name: GPU parity metrics
-        run: cargo test --manifest-path GPanoR/Cargo.toml -p gpanor-core --lib gpu::tests::gpu_ewa_matches_cpu_reference -- --exact --nocapture
+        run: cargo test --locked --manifest-path GPanoR/Cargo.toml -p gpanor-core --lib gpu::tests::gpu_ewa_matches_cpu_reference -- --exact --nocapture
         env:
           GPANOR_REQUIRE_GPU: "1"
 
-      - name: Dependency metadata
-        run: cargo metadata --manifest-path GPanoR/Cargo.toml --format-version 1 > GPanoR/dependency-metadata.json
-
-      - name: Upload dependency metadata
-        uses: actions/upload-artifact@v4
-        with:
-          name: gpanor-dependencies
-          path: |
-            GPanoR/Cargo.lock
-            GPanoR/dependency-metadata.json
-          if-no-files-found: error
-
       - name: Profile smoke test
-        run: cargo run --manifest-path GPanoR/Cargo.toml -p gpanor-cli -- profile
+        run: cargo run --locked --manifest-path GPanoR/Cargo.toml -p gpanor-cli -- profile
