@@ -3,11 +3,12 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpanor_core::{
-    canvas_point_to_lens, final_pixel_to_lens, lens_in_source, process_batch, process_tiff,
+    canvas_point_to_lens, final_pixel_to_lens, lens_in_source, process_batch,
+    process_tiff_with_cancel,
     BatchEvent, BatchOptions, BatchStatus, ProcessOptions, RenderBackend, TemplateProfile,
 };
 
-const USAGE: &str = "GPanoR core CLI\n\nUSAGE:\n  gpanor profile\n  gpanor map-crop <x> <y>       Map a final cropped-output pixel centre to the source\n  gpanor map-canvas <x> <y>     Map a continuous PTO pano-canvas coordinate to the source\n  gpanor run <input.tif> <output.jpg> [--overwrite]\n  gpanor batch <output_dir> <input.tif>... [--manifest <file>] [--overwrite] [--no-skip-existing]\n";
+const USAGE: &str = "GPanoR core CLI\n\nUSAGE:\n  gpanor profile\n  gpanor map-crop <x> <y>       Map a final cropped-output pixel centre to the source\n  gpanor map-canvas <x> <y>     Map a continuous PTO pano-canvas coordinate to the source\n  gpanor run <input.tif> <output.jpg> [--overwrite]\n  gpanor batch <output_dir> <input.tif>... [--manifest <file>] [--overwrite] [--no-skip-existing] [--jobs N]\n";
 
 static CANCELLED: AtomicBool = AtomicBool::new(false);
 
@@ -99,7 +100,7 @@ fn print_profile(profile: &TemplateProfile) {
 
 fn run_file(input: &str, output: &str, overwrite: bool) -> Result<(), String> {
     let profile = TemplateProfile::template_v0();
-    let report = process_tiff(
+    let report = process_tiff_with_cancel(
         Path::new(input),
         Path::new(output),
         &profile,
@@ -107,6 +108,7 @@ fn run_file(input: &str, output: &str, overwrite: bool) -> Result<(), String> {
             overwrite,
             ..ProcessOptions::default()
         },
+        Some(&CANCELLED),
     )
     .map_err(|e| e.to_string())?;
     println!(
@@ -117,6 +119,9 @@ fn run_file(input: &str, output: &str, overwrite: bool) -> Result<(), String> {
         report.backend,
         report.bytes
     );
+    if let Some(reason) = report.fallback_reason {
+        println!("fallback_reason={reason}");
+    }
     Ok(())
 }
 
@@ -128,6 +133,7 @@ fn run_batch(args: &[String]) -> Result<(), String> {
     let mut manifest_path = None;
     let mut skip_existing = true;
     let mut overwrite = false;
+    let mut parallelism = 1usize;
     let mut inputs = Vec::new();
     let mut index = 1;
     while index < args.len() {
@@ -137,6 +143,18 @@ fn run_batch(args: &[String]) -> Result<(), String> {
                 skip_existing = false;
             }
             "--no-skip-existing" => skip_existing = false,
+            "--jobs" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or_else(|| "--jobs requires a value".to_string())?;
+                parallelism = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --jobs value: {value}"))?;
+                if parallelism == 0 {
+                    return Err("--jobs must be at least 1".into());
+                }
+            }
             "--manifest" => {
                 index += 1;
                 let path = args
@@ -162,6 +180,7 @@ fn run_batch(args: &[String]) -> Result<(), String> {
         skip_existing,
         overwrite,
         backend: RenderBackend::Auto,
+        parallelism,
     };
     let mut on_event = |event: BatchEvent| match event {
         BatchEvent::Started {

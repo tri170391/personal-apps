@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::colour::{linearize_source, srgb_icc_profile};
 use crate::error::{CoreError, Result};
@@ -10,7 +11,7 @@ use crate::gpu::{render_gpu_ewa, GPU_BACKEND_NAME};
 use crate::jpeg::{encode_jpeg_with_metadata, JpegMetadata};
 use crate::metadata::{encode_exif_for_output, read_source_metadata, SourceMetadata};
 use crate::profile::TemplateProfile;
-use crate::render::{render_cpu_ewa, RenderBackend};
+use crate::render::{render_cpu_ewa, render_cpu_ewa_with_cancel, RenderBackend};
 use crate::tiff_source::decode_tiff;
 use crate::xmp::output_xmp;
 
@@ -51,6 +52,23 @@ pub fn process_tiff(
     profile: &TemplateProfile,
     options: ProcessOptions,
 ) -> Result<ProcessReport> {
+    process_tiff_with_cancel(input, output, profile, options, None)
+}
+
+/// Process one TIFF with an optional in-flight cancellation flag. Cancellation
+/// is checked between major phases and inside the CPU EWA row loop; the GPU
+/// dispatch itself is not preemptible.
+pub fn process_tiff_with_cancel(
+    input: &Path,
+    output: &Path,
+    profile: &TemplateProfile,
+    options: ProcessOptions,
+    cancel: Option<&AtomicBool>,
+) -> Result<ProcessReport> {
+    let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+    if cancelled() {
+        return Err(CoreError::Cancelled);
+    }
     if output.exists() && !options.overwrite {
         return Err(CoreError::InvalidInput(format!(
             "output already exists (overwrite disabled): {}",
@@ -58,6 +76,9 @@ pub fn process_tiff(
         )));
     }
     let decoded = decode_tiff(input)?;
+    if cancelled() {
+        return Err(CoreError::Cancelled);
+    }
     if decoded.width != profile.source.width || decoded.height != profile.source.height {
         return Err(CoreError::DimensionMismatch {
             width: decoded.width,
@@ -75,23 +96,41 @@ pub fn process_tiff(
         exif,
         warnings: mut warnings,
     } = read_source_metadata(input)?;
+    if cancelled() {
+        return Err(CoreError::Cancelled);
+    }
     let linear = linearize_source(decoded.width, decoded.height, &decoded.rgb16, &icc)?;
+    if cancelled() {
+        return Err(CoreError::Cancelled);
+    }
     let (rendered, backend, fallback_reason) = match options.backend {
-        RenderBackend::Cpu => (render_cpu_ewa(profile, &linear)?, "cpu-ewa", None),
+        RenderBackend::Cpu => (
+            render_cpu_ewa_with_cancel(profile, &linear, cancel)?,
+            "cpu-ewa",
+            None,
+        ),
         RenderBackend::Gpu => (
             render_gpu_ewa(profile, &linear).map_err(|error| CoreError::Gpu(error.to_string()))?,
             GPU_BACKEND_NAME,
             None,
         ),
         RenderBackend::Auto => match render_gpu_ewa(profile, &linear) {
-            Ok(rendered) => (rendered, GPU_BACKEND_NAME, None),
+            Ok(rendered) => {
+                if cancelled() {
+                    return Err(CoreError::Cancelled);
+                }
+                (rendered, GPU_BACKEND_NAME, None)
+            }
             Err(error) => (
-                render_cpu_ewa(profile, &linear)?,
+                render_cpu_ewa_with_cancel(profile, &linear, cancel)?,
                 "cpu-ewa",
                 Some(error.to_string()),
             ),
         },
     };
+    if cancelled() {
+        return Err(CoreError::Cancelled);
+    }
     let xmp = output_xmp(xmp.as_deref(), &profile.gpano_fields());
     warnings.extend(xmp.warnings);
     let exif = exif.and_then(|exif| {
@@ -113,6 +152,9 @@ pub fn process_tiff(
         },
         options.quality,
     )?;
+    if cancelled() {
+        return Err(CoreError::Cancelled);
+    }
     atomic_write(output, &jpeg)?;
     Ok(ProcessReport {
         output: output.to_path_buf(),

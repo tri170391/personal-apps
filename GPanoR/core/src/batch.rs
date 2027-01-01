@@ -4,13 +4,15 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::{CoreError, Result};
-use crate::pipeline::{atomic_write, process_tiff, ProcessOptions};
+use crate::pipeline::{atomic_write, process_tiff_with_cancel, ProcessOptions};
 use crate::profile::TemplateProfile;
 use crate::render::RenderBackend;
 
@@ -26,6 +28,8 @@ pub struct BatchOptions {
     pub overwrite: bool,
     /// Remap backend preference; Auto tries the GPU and falls back to CPU.
     pub backend: RenderBackend,
+    /// Maximum files processed at once. One preserves the sequential runner.
+    pub parallelism: usize,
 }
 
 impl BatchOptions {
@@ -36,6 +40,7 @@ impl BatchOptions {
             skip_existing: true,
             overwrite: false,
             backend: RenderBackend::Auto,
+            parallelism: 1,
         }
     }
 }
@@ -188,17 +193,23 @@ fn blank_entry(input: &Path, output: &Path) -> BatchFileEntry {
     }
 }
 
-/// Process a batch sequentially. Each file is independent and a failure does not
-/// stop later files. Cancellation is checked before each new file; an in-flight
-/// file is allowed to finish atomically, then remaining files become Cancelled.
-/// The manifest is written at the end, after all entries are known.
+/// Process a batch with the configured file-level parallelism. Files are
+/// independent and a failure does not stop later files. Cancellation stops
+/// scheduling new files, aborts an in-flight CPU EWA render where possible and
+/// leaves no partial output. A watcher thread polls the cancellation predicate
+/// so the public callback remains a plain `Fn` + `Sync` predicate.
 pub fn process_batch(
     inputs: &[PathBuf],
     profile: &TemplateProfile,
     options: &BatchOptions,
     on_event: &mut dyn FnMut(BatchEvent),
-    cancelled: &dyn Fn() -> bool,
+    cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<BatchOutcome> {
+    if options.parallelism == 0 {
+        return Err(CoreError::InvalidInput(
+            "parallelism must be at least 1".into(),
+        ));
+    }
     if options.skip_existing && options.overwrite {
         return Err(CoreError::InvalidInput(
             "skip_existing and overwrite are mutually exclusive".into(),
@@ -234,90 +245,55 @@ pub fn process_batch(
     }
 
     let total = inputs.len();
-    let mut entries = Vec::with_capacity(total);
-    let mut was_cancelled = false;
-    for index in 0..total {
-        if cancelled() {
-            was_cancelled = true;
-            for cancelled_index in index..total {
-                let entry = blank_entry(&inputs[cancelled_index], &outputs[cancelled_index]);
-                let mut entry = BatchFileEntry {
-                    status: BatchStatus::Cancelled,
-                    ..entry
-                };
-                entry.error = Some("batch cancelled before this file started".into());
-                on_event(BatchEvent::Finished {
-                    index: cancelled_index,
-                    total,
-                    entry: entry.clone(),
-                });
-                entries.push(entry);
-            }
-            break;
-        }
-
-        on_event(BatchEvent::Started {
-            index,
-            total,
-            input: inputs[index].clone(),
-            output: outputs[index].clone(),
-        });
-        let started = Instant::now();
-        let mut entry = blank_entry(&inputs[index], &outputs[index]);
-
-        if counts.get(names[index].as_str()).copied().unwrap_or(0) > 1 {
-            entry.error = Some(format!(
-                "duplicate output name {} within this batch",
-                names[index]
-            ));
-        } else if outputs[index].exists() && !options.skip_existing && !options.overwrite {
-            entry.error = Some(format!(
-                "output already exists and neither skip_existing nor overwrite is set: {}",
-                outputs[index].display()
-            ));
-        } else {
-            match sha256_file(&inputs[index]) {
-                Err(error) => entry.error = Some(error.to_string()),
-                Ok(hash) => {
-                    entry.input_sha256 = Some(hash);
-                    if outputs[index].exists() && options.skip_existing {
-                        entry.status = BatchStatus::SkippedExisting;
-                    } else {
-                        let process_options = ProcessOptions {
-                            overwrite: options.overwrite,
-                            backend: options.backend,
-                            ..ProcessOptions::default()
-                        };
-                        match process_tiff(
-                            &inputs[index],
-                            &outputs[index],
-                            profile,
-                            process_options,
-                        ) {
-                            Ok(report) => {
-                                entry.status = BatchStatus::Success;
-                                entry.width = Some(report.width);
-                                entry.height = Some(report.height);
-                                entry.backend = Some(report.backend.to_string());
-                                entry.fallback_reason = report.fallback_reason;
-                                entry.output_bytes = Some(report.bytes);
-                                entry.warnings = report.warnings;
-                            }
-                            Err(error) => entry.error = Some(error.to_string()),
-                        }
-                    }
-                }
-            }
-        }
-        entry.duration_ms = started.elapsed().as_millis() as u64;
-        on_event(BatchEvent::Finished {
-            index,
-            total,
-            entry: entry.clone(),
-        });
-        entries.push(entry);
+    let stop = AtomicBool::new(false);
+    let done = AtomicBool::new(false);
+    if total > 0 && cancelled() {
+        stop.store(true, Ordering::SeqCst);
     }
+    let entries = std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                if cancelled() {
+                    stop.store(true, Ordering::SeqCst);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let entries = if options.parallelism <= 1 {
+            run_batch_sequential(
+                inputs,
+                &outputs,
+                &names,
+                &counts,
+                profile,
+                options,
+                total,
+                on_event,
+                cancelled,
+                &stop,
+            )
+        } else {
+            run_batch_parallel(
+                inputs,
+                &outputs,
+                &names,
+                &counts,
+                profile,
+                options,
+                total,
+                on_event,
+                &stop,
+            )
+        };
+        done.store(true, Ordering::Relaxed);
+        watcher.join().expect("cancellation watcher panicked");
+        entries
+    });
 
+    let was_cancelled = entries
+        .iter()
+        .any(|entry| entry.status == BatchStatus::Cancelled);
     let summary = summarize(&entries);
     let manifest = BatchManifest {
         schema: 1,
@@ -335,6 +311,256 @@ pub fn process_batch(
         manifest_path,
         manifest,
     })
+}
+
+#[derive(Debug)]
+enum BatchMessage {
+    Started(usize),
+    Finished(usize, BatchFileEntry),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn process_batch_entry(
+    index: usize,
+    inputs: &[PathBuf],
+    outputs: &[PathBuf],
+    names: &[String],
+    counts: &HashMap<&str, usize>,
+    profile: &TemplateProfile,
+    options: &BatchOptions,
+    stop: &AtomicBool,
+) -> BatchFileEntry {
+    let started = Instant::now();
+    let mut entry = blank_entry(&inputs[index], &outputs[index]);
+    if stop.load(Ordering::Relaxed) {
+        entry.status = BatchStatus::Cancelled;
+        entry.error = Some("batch cancelled before this file started".into());
+        entry.duration_ms = started.elapsed().as_millis() as u64;
+        return entry;
+    }
+
+    if counts.get(names[index].as_str()).copied().unwrap_or(0) > 1 {
+        entry.error = Some(format!(
+            "duplicate output name {} within this batch",
+            names[index]
+        ));
+    } else if outputs[index].exists() && !options.skip_existing && !options.overwrite {
+        entry.error = Some(format!(
+            "output already exists and neither skip_existing nor overwrite is set: {}",
+            outputs[index].display()
+        ));
+    } else {
+        match sha256_file(&inputs[index]) {
+            Err(error) => entry.error = Some(error.to_string()),
+            Ok(hash) => {
+                entry.input_sha256 = Some(hash);
+                if outputs[index].exists() && options.skip_existing {
+                    entry.status = BatchStatus::SkippedExisting;
+                } else {
+                    let process_options = ProcessOptions {
+                        overwrite: options.overwrite,
+                        backend: options.backend,
+                        ..ProcessOptions::default()
+                    };
+                    match process_tiff_with_cancel(
+                        &inputs[index],
+                        &outputs[index],
+                        profile,
+                        process_options,
+                        Some(stop),
+                    ) {
+                        Ok(report) => {
+                            entry.status = BatchStatus::Success;
+                            entry.width = Some(report.width);
+                            entry.height = Some(report.height);
+                            entry.backend = Some(report.backend.to_string());
+                            entry.fallback_reason = report.fallback_reason;
+                            entry.output_bytes = Some(report.bytes);
+                            entry.warnings = report.warnings;
+                        }
+                        Err(CoreError::Cancelled) => {
+                            entry.status = BatchStatus::Cancelled;
+                            entry.error =
+                                Some("batch cancelled while this file was being processed".into());
+                        }
+                        Err(error) => entry.error = Some(error.to_string()),
+                    }
+                }
+            }
+        }
+    }
+    entry.duration_ms = started.elapsed().as_millis() as u64;
+    entry
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_batch_sequential(
+    inputs: &[PathBuf],
+    outputs: &[PathBuf],
+    names: &[String],
+    counts: &HashMap<&str, usize>,
+    profile: &TemplateProfile,
+    options: &BatchOptions,
+    total: usize,
+    on_event: &mut dyn FnMut(BatchEvent),
+    cancelled: &(dyn Fn() -> bool + Sync),
+    stop: &AtomicBool,
+) -> Vec<BatchFileEntry> {
+    let mut entries: Vec<Option<BatchFileEntry>> = vec![None; total];
+    for index in 0..total {
+        if stop.load(Ordering::Relaxed) || cancelled() {
+            stop.store(true, Ordering::SeqCst);
+            mark_remaining_cancelled(
+                inputs,
+                outputs,
+                &mut entries,
+                index,
+                total,
+                on_event,
+                "batch cancelled before this file started",
+            );
+            break;
+        }
+        on_event(BatchEvent::Started {
+            index,
+            total,
+            input: inputs[index].clone(),
+            output: outputs[index].clone(),
+        });
+        let entry = process_batch_entry(
+            index, inputs, outputs, names, counts, profile, options, stop,
+        );
+        on_event(BatchEvent::Finished {
+            index,
+            total,
+            entry: entry.clone(),
+        });
+        entries[index] = Some(entry);
+    }
+    entries
+        .into_iter()
+        .map(|entry| entry.expect("sequential batch entry missing"))
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_batch_parallel(
+    inputs: &[PathBuf],
+    outputs: &[PathBuf],
+    names: &[String],
+    counts: &HashMap<&str, usize>,
+    profile: &TemplateProfile,
+    options: &BatchOptions,
+    total: usize,
+    on_event: &mut dyn FnMut(BatchEvent),
+    stop: &AtomicBool,
+) -> Vec<BatchFileEntry> {
+    let mut entries: Vec<Option<BatchFileEntry>> = vec![None; total];
+    if total == 0 {
+        return Vec::new();
+    }
+    let workers = options.parallelism.min(total).max(1);
+    let next = AtomicUsize::new(0);
+    let (sender, receiver) = mpsc::channel::<BatchMessage>();
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let sender = sender.clone();
+            scope.spawn(move || loop {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let index = next.fetch_add(1, Ordering::SeqCst);
+                if index >= total {
+                    break;
+                }
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                if sender.send(BatchMessage::Started(index)).is_err() {
+                    break;
+                }
+                let entry = process_batch_entry(
+                    index, inputs, outputs, names, counts, profile, options, stop,
+                );
+                if sender
+                    .send(BatchMessage::Finished(index, entry))
+                    .is_err()
+                {
+                    break;
+                }
+            });
+        }
+        drop(sender);
+        loop {
+            match receiver.recv() {
+                Ok(BatchMessage::Started(index)) => on_event(BatchEvent::Started {
+                    index,
+                    total,
+                    input: inputs[index].clone(),
+                    output: outputs[index].clone(),
+                }),
+                Ok(BatchMessage::Finished(index, entry)) => {
+                    on_event(BatchEvent::Finished {
+                        index,
+                        total,
+                        entry: entry.clone(),
+                    });
+                    entries[index] = Some(entry);
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let stopped = stop.load(Ordering::Relaxed);
+    for (index, slot) in entries.iter_mut().enumerate() {
+        if slot.is_some() {
+            continue;
+        }
+        let mut entry = blank_entry(&inputs[index], &outputs[index]);
+        if stopped {
+            entry.status = BatchStatus::Cancelled;
+            entry.error = Some("batch cancelled before this file started".into());
+        } else {
+            entry.error = Some("batch worker produced no result".into());
+        }
+        on_event(BatchEvent::Finished {
+            index,
+            total,
+            entry: entry.clone(),
+        });
+        *slot = Some(entry);
+    }
+    entries
+        .into_iter()
+        .map(|entry| entry.expect("parallel batch entry missing"))
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mark_remaining_cancelled(
+    inputs: &[PathBuf],
+    outputs: &[PathBuf],
+    entries: &mut [Option<BatchFileEntry>],
+    start: usize,
+    total: usize,
+    on_event: &mut dyn FnMut(BatchEvent),
+    reason: &str,
+) {
+    for index in start..total {
+        if entries[index].is_some() {
+            continue;
+        }
+        let mut entry = blank_entry(&inputs[index], &outputs[index]);
+        entry.status = BatchStatus::Cancelled;
+        entry.error = Some(reason.to_string());
+        on_event(BatchEvent::Finished {
+            index,
+            total,
+            entry: entry.clone(),
+        });
+        entries[index] = Some(entry);
+    }
 }
 
 fn summarize(entries: &[BatchFileEntry]) -> BatchSummary {
@@ -361,7 +587,6 @@ mod tests {
     use super::*;
     use crate::colour::srgb_icc_profile;
     use crate::profile::{FisheyeProjection, OutputPano, SourceLens};
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn cpu_options(output_dir: &Path) -> BatchOptions {
         let mut options = BatchOptions::new(output_dir);
@@ -569,6 +794,83 @@ mod tests {
         assert!(outcome.manifest.cancelled);
         assert!(output_dir.join("alpha.jpg").is_file());
         assert!(!output_dir.join("beta.jpg").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parallel_batch_keeps_manifest_order_and_emits_all_events() {
+        let dir = temp_dir("parallel");
+        let inputs_dir = dir.join("inputs");
+        let output_dir = dir.join("outputs");
+        fs::create_dir_all(&inputs_dir).unwrap();
+        let icc = srgb_icc_profile().unwrap();
+        let names = ["one", "two", "three", "four"];
+        let inputs: Vec<PathBuf> = names
+            .iter()
+            .map(|name| {
+                let path = inputs_dir.join(format!("{name}.tif"));
+                write_tiff(&path, &icc);
+                path
+            })
+            .collect();
+        let mut options = cpu_options(&output_dir);
+        options.parallelism = 2;
+        let mut events = Vec::new();
+        let outcome = process_batch(
+            &inputs,
+            &small_profile(),
+            &options,
+            &mut |event| events.push(event),
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(outcome.manifest.summary.succeeded, 4);
+        assert_eq!(outcome.manifest.files.len(), 4);
+        for (index, name) in names.iter().enumerate() {
+            let entry = &outcome.manifest.files[index];
+            assert!(entry.input.ends_with(format!("{name}.tif")));
+            assert_eq!(Path::new(&entry.output), output_dir.join(format!("{name}.jpg")));
+            assert_eq!(entry.status, BatchStatus::Success);
+        }
+        assert_eq!(events.len(), 8);
+        let mut started = vec![0usize; 4];
+        let mut finished = vec![0usize; 4];
+        for event in &events {
+            match event {
+                BatchEvent::Started { index, .. } => started[*index] += 1,
+                BatchEvent::Finished { index, .. } => finished[*index] += 1,
+            }
+        }
+        assert_eq!(started, vec![1, 1, 1, 1]);
+        assert_eq!(finished, vec![1, 1, 1, 1]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cancellation_predicate_before_start_marks_every_file_cancelled() {
+        let dir = temp_dir("precancel");
+        let inputs_dir = dir.join("inputs");
+        let output_dir = dir.join("outputs");
+        fs::create_dir_all(&inputs_dir).unwrap();
+        let icc = srgb_icc_profile().unwrap();
+        let a = inputs_dir.join("alpha.tif");
+        let b = inputs_dir.join("beta.tif");
+        write_tiff(&a, &icc);
+        write_tiff(&b, &icc);
+        let mut events = Vec::new();
+        let outcome = process_batch(
+            &[a, b],
+            &small_profile(),
+            &cpu_options(&output_dir),
+            &mut |event| events.push(event),
+            &|| true,
+        )
+        .unwrap();
+        assert_eq!(outcome.manifest.summary.cancelled, 2);
+        assert_eq!(outcome.manifest.summary.succeeded, 0);
+        assert!(!output_dir.join("alpha.jpg").exists());
+        assert!(!output_dir.join("beta.jpg").exists());
+        assert_eq!(events.len(), 2);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -5,6 +5,7 @@
 //! sampler; the GPU-default backend will reuse the EWA sampling design.
 
 use std::f64::consts::PI;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::colour::{linear_to_srgb8_dithered, LinearImage};
 use crate::error::{CoreError, Result};
@@ -78,6 +79,15 @@ pub fn render_cpu_bilinear(profile: &TemplateProfile, source: &LinearImage) -> R
 /// EWA reference render. A pixel centre outside the source is black; inside
 /// pixels use only in-source taps and renormalise their weights.
 pub fn render_cpu_ewa(profile: &TemplateProfile, source: &LinearImage) -> Result<Rgb8Image> {
+    render_cpu_ewa_with_cancel(profile, source, None)
+}
+
+/// EWA reference render with an optional in-flight cancellation flag.
+pub fn render_cpu_ewa_with_cancel(
+    profile: &TemplateProfile,
+    source: &LinearImage,
+    cancel: Option<&AtomicBool>,
+) -> Result<Rgb8Image> {
     if source.width != profile.source.width || source.height != profile.source.height {
         return Err(CoreError::DimensionMismatch {
             width: source.width,
@@ -90,6 +100,9 @@ pub fn render_cpu_ewa(profile: &TemplateProfile, source: &LinearImage) -> Result
     let out_h = profile.cropped_height();
     let mut pixels = Vec::with_capacity(out_w as usize * out_h as usize);
     for y in 0..out_h {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(CoreError::Cancelled);
+        }
         for x in 0..out_w {
             let rgb = match final_pixel_to_lens(profile, x, y) {
                 Some(centre) if lens_in_source(profile, &centre) => {
@@ -348,5 +361,16 @@ mod tests {
             ]
         );
         assert_eq!(out.pixels[0], [0, 0, 0]);
+    }
+
+    #[test]
+    fn cancellation_flag_stops_ewa_render() {
+        let profile = small_profile();
+        let source = constant(64, 48, [0.25, 0.5, 1.0]);
+        let cancel = AtomicBool::new(true);
+        assert!(matches!(
+            render_cpu_ewa_with_cancel(&profile, &source, Some(&cancel)),
+            Err(CoreError::Cancelled)
+        ));
     }
 }

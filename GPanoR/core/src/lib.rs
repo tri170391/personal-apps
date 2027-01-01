@@ -28,7 +28,7 @@ pub use geometry::{
 };
 pub use gpu::{render_gpu_ewa, GpuError};
 pub use jpeg::{encode_jpeg_with_metadata, JpegMetadata};
-pub use pipeline::{process_tiff, ProcessOptions, ProcessReport};
+pub use pipeline::{process_tiff, process_tiff_with_cancel, ProcessOptions, ProcessReport};
 pub use profile::{FisheyeProjection, GpanoFields, OutputPano, SourceLens, TemplateProfile};
 pub use render::RenderBackend;
 pub use xmp::{output_xmp, XmpBuild};
