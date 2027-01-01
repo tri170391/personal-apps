@@ -5,6 +5,7 @@
 //! no UI dependencies and can be compiled for Android arm64.
 
 pub mod gpano;
+pub mod gpu;
 pub mod colour;
 pub mod imageio;
 pub mod jpeg;
