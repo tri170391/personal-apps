@@ -125,7 +125,7 @@ mod tests {
     use super::*;
     use crate::colour::srgb_icc_profile;
     use std::time::{SystemTime, UNIX_EPOCH};
-    use tiff::encoder::{colortype::RGB8, Compression, TiffEncoder};
+    use tiff::encoder::{colortype::RGB8, Compression, DeflateLevel, TiffEncoder};
 
     fn sample(w: u32, h: u32) -> Vec<u16> {
         (0..w * h).flat_map(|i| [i as u16, i as u16 + 1000, i as u16 + 2000]).collect()
@@ -201,7 +201,11 @@ mod tests {
         let icc = srgb_icc_profile().unwrap();
         let data = rgb8_pattern();
         let expected = expanded_rgb8(&data);
-        for (label, compression) in [("lzw", Compression::Lzw), ("packbits", Compression::Packbits)] {
+        for (label, compression) in [
+            ("lzw", Compression::Lzw),
+            ("deflate", Compression::Deflate(DeflateLevel::default())),
+            ("packbits", Compression::Packbits),
+        ] {
             let path = temp_path(label);
             write_encoded_tiff(&path, compression, &icc, &data);
             let decoded = decode_tiff(&path).unwrap();
