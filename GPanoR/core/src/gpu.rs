@@ -298,6 +298,7 @@ fn render_gpu_ewa_with_options(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::{final_pixel_to_lens, lens_in_source};
     use crate::profile::{FisheyeProjection, OutputPano, SourceLens};
     use crate::render::render_cpu_ewa;
 
@@ -362,11 +363,42 @@ mod tests {
         let mut large_differences = 0u32;
         let mut extreme_differences = 0u32;
         let mut examples: Vec<(u32, u32, u8, u8)> = Vec::new();
+        let mut interior_pixels = 0u32;
+        let mut interior_max = 0u32;
+        let mut interior_sum = 0u64;
+        let mut near_pixels = 0u32;
+        let mut near_max = 0u32;
+        let mut outside_pixels = 0u32;
+        let mut outside_differences = 0u32;
         for (pixel, (left, right)) in cpu.pixels.iter().zip(gpu.pixels.iter()).enumerate() {
+            let x = pixel as u32 % cpu.width;
+            let y = pixel as u32 / cpu.width;
+            let center = final_pixel_to_lens(&profile, x, y).unwrap();
+            let inside = lens_in_source(&profile, &center);
+            let margin = center
+                .u
+                .min(profile.source.width as f64 - center.u)
+                .min(center.v.min(profile.source.height as f64 - center.v));
+            let interior = inside && margin >= 4.0;
+            if interior {
+                interior_pixels += 1;
+            } else if inside {
+                near_pixels += 1;
+            } else {
+                outside_pixels += 1;
+            }
             for channel in 0..3 {
                 let difference = u32::from(left[channel].abs_diff(right[channel]));
                 max_difference = max_difference.max(difference);
                 sum_difference += u64::from(difference);
+                if interior {
+                    interior_max = interior_max.max(difference);
+                    interior_sum += u64::from(difference);
+                } else if inside {
+                    near_max = near_max.max(difference);
+                } else if difference > 0 {
+                    outside_differences += 1;
+                }
                 if difference > 8 {
                     large_differences += 1;
                     if examples.len() < 12 {
@@ -381,8 +413,9 @@ mod tests {
             }
         }
         let mean = sum_difference as f64 / (cpu.pixels.len() as f64 * 3.0);
+        let interior_mean = interior_sum as f64 / (interior_pixels as f64 * 3.0).max(1.0);
         eprintln!(
-            "GPU/CPU parity: max={max_difference} mean={mean:.6} >8={large_differences} >=128={extreme_differences} examples={examples:?}"
+            "GPU/CPU parity: max={max_difference} mean={mean:.6} >8={large_differences} >=128={extreme_differences} interior_px={interior_pixels} interior_max={interior_max} interior_mean={interior_mean:.6} near_px={near_pixels} near_max={near_max} outside_px={outside_pixels} outside_diffs={outside_differences} examples={examples:?}"
         );
         assert!(max_difference <= 8, "GPU/CPU max difference {max_difference}");
         assert!(mean <= 0.5, "GPU/CPU mean difference {mean}");
