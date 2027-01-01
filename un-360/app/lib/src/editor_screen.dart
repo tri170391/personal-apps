@@ -10,9 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'export_dialog.dart';
 import 'minimap.dart';
-import 'preview_surface.dart';
 import 'rust/api/editor.dart';
-import 'rust/api/preview.dart';
 import 'rust/api/source.dart';
 import 'temp_cleanup.dart';
 
@@ -42,7 +40,9 @@ class EditorScreen extends StatefulWidget {
 class _EditorScreenState extends State<EditorScreen> {
   late EditorState _state;
   ui.Image? _image;
-  ui.FragmentShader? _shader;
+  ui.Image? _frame;
+  Timer? _previewTimer;
+  int _previewGeneration = 0;
   List<FootprintPoint> _footprint = const <FootprintPoint>[];
   bool _loading = true;
   String? _error;
@@ -63,8 +63,9 @@ class _EditorScreenState extends State<EditorScreen> {
 
   @override
   void dispose() {
+    _previewTimer?.cancel();
     _image?.dispose();
-    _shader?.dispose();
+    _frame?.dispose();
     editorClose(sessionId: widget.sessionId);
     super.dispose();
   }
@@ -79,24 +80,45 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Future<void> _loadAssets() async {
     try {
-      final texture = await loadPreview(path: widget.sourcePath, maxEdge: 4096);
+      final directory = await getTemporaryDirectory();
+      _previewTimer?.cancel();
+      _previewGeneration = 0;
+      final texture = await editorPreviewAttach(
+        sessionId: widget.sessionId,
+        maxEdge: 2048,
+        scratchDir: directory.path,
+      );
       if (texture.error != null) {
         throw StateError(texture.error!);
       }
       if (texture.width <= 0 || texture.height <= 0 || texture.rgba.isEmpty) {
         throw StateError('The preview image is empty.');
       }
-      final program = await ui.FragmentProgram.fromAsset('shaders/preview.frag');
       final image = await _decodeRgba(texture.rgba, texture.width, texture.height);
-      final shader = program.fragmentShader();
+      final frame = await editorPreviewFrame(
+        sessionId: widget.sessionId,
+        generation: BigInt.one,
+      );
+      if (frame.error != null) {
+        image.dispose();
+        throw StateError(frame.error!);
+      }
+      if (frame.width <= 0 || frame.height <= 0 || frame.rgba.isEmpty) {
+        image.dispose();
+        throw StateError('The preview frame is empty.');
+      }
+      final frameImage = await _decodeRgba(frame.rgba, frame.width, frame.height);
       if (!mounted) {
         image.dispose();
-        shader.dispose();
+        frameImage.dispose();
         return;
       }
       setState(() {
+        _image?.dispose();
+        _frame?.dispose();
         _image = image;
-        _shader = shader;
+        _frame = frameImage;
+        _previewGeneration = 1;
         _loading = false;
         _error = null;
       });
@@ -124,6 +146,38 @@ class _EditorScreenState extends State<EditorScreen> {
     return completer.future;
   }
 
+  void _schedulePreviewFrame() {
+    _previewTimer?.cancel();
+    final generation = _previewGeneration + 1;
+    _previewGeneration = generation;
+    _previewTimer = Timer(const Duration(milliseconds: 50), () {
+      _renderPreviewFrame(BigInt.from(generation));
+    });
+  }
+
+  Future<void> _renderPreviewFrame(BigInt generation) async {
+    if (!mounted || generation != BigInt.from(_previewGeneration)) return;
+    final result = await editorPreviewFrame(
+      sessionId: widget.sessionId,
+      generation: generation,
+    );
+    if (!mounted || generation != BigInt.from(_previewGeneration)) return;
+    if (result.error != null) {
+      debugPrint('Un-360 preview frame unavailable: ${result.error}');
+      return;
+    }
+    if (result.width <= 0 || result.height <= 0 || result.rgba.isEmpty) return;
+    final image = await _decodeRgba(result.rgba, result.width, result.height);
+    if (!mounted || generation != BigInt.from(_previewGeneration)) {
+      image.dispose();
+      return;
+    }
+    setState(() {
+      _frame?.dispose();
+      _frame = image;
+    });
+  }
+
   void _retry() {
     setState(() {
       _loading = true;
@@ -137,7 +191,7 @@ class _EditorScreenState extends State<EditorScreen> {
     if (_loading) {
       return _buildLoading(context);
     }
-    if (_error != null || _image == null || _shader == null) {
+    if (_error != null || _image == null || _frame == null) {
       return _buildError(context);
     }
     return _buildEditor(context);
@@ -333,15 +387,10 @@ class _EditorScreenState extends State<EditorScreen> {
                         child: ColoredBox(
                           color: Colors.black,
                           child: RepaintBoundary(
-                            child: CustomPaint(
-                              size: size,
-                              painter: PreviewPainter(
-                                image: _image!,
-                                shader: _shader!,
-                                state: _state,
-                                summary: widget.summary,
-                                cylindrical: _isCylindrical,
-                              ),
+                            child: RawImage(
+                              image: _frame,
+                              fit: BoxFit.fill,
+                              filterQuality: FilterQuality.medium,
                             ),
                           ),
                         ),
@@ -904,6 +953,7 @@ class _EditorScreenState extends State<EditorScreen> {
       _state = state;
       _footprint = footprint;
     });
+    _schedulePreviewFrame();
   }
 
   void _setCylindricalFov(double t) {

@@ -7,16 +7,42 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `clamp_hfov`, `commit_view`, `error`, `export_jobs`, `hfov_limits_rad`, `initial_fitted_view`, `ok`, `sessions`, `state_for`, `suggested_output_name`, `view_is_exportable`, `with_hfov`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ExportJobState`, `ExportJob`, `Session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+import 'preview.dart';
 
-/// Open an editor session for a GPano JPEG. `aspect` is one of `16:9`, `4:3`
-/// or `1:1`. The centre of the available crop is the initial view.
+// These functions are ignored because they are not marked as `pub`: `clamp_hfov`, `commit_view`, `error`, `error`, `export_jobs`, `hfov_limits_rad`, `initial_fitted_view`, `max_exportable_hfov`, `ok`, `parse_aspect_and_projection`, `sessions`, `state_for`, `suggested_output_name`, `view_is_exportable`, `with_hfov`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ExportJobState`, `ExportJob`, `Session`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// Open an editor session for a GPano JPEG. `aspect` is `16:9`, `4:3` or
+/// `1:1`, optionally followed by `|rectilinear` or `|cylindrical`. The
+/// centre of the available crop is the initial view.
 Future<EditorOpenResult> editorOpen({
   required String path,
   required String aspect,
 }) => RustLib.instance.api.crateApiEditorEditorOpen(path: path, aspect: aspect);
+
+/// Decode and attach an immutable preview-resolution source to the session.
+/// The returned RGBA pixels are the display proxy used by the minimap and old
+/// shader fallback; subsequent preview frames come from the scheduler.
+Future<PreviewTexture> editorPreviewAttach({
+  required int sessionId,
+  required int maxEdge,
+  required String scratchDir,
+}) => RustLib.instance.api.crateApiEditorEditorPreviewAttach(
+  sessionId: sessionId,
+  maxEdge: maxEdge,
+  scratchDir: scratchDir,
+);
+
+/// Render one low-resolution preview frame from the attached immutable source.
+/// A newer generation cancels an older in-flight render through the scheduler.
+Future<PreviewFrameResult> editorPreviewFrame({
+  required int sessionId,
+  required BigInt generation,
+}) => RustLib.instance.api.crateApiEditorEditorPreviewFrame(
+  sessionId: sessionId,
+  generation: generation,
+);
 
 /// Suggested filename for the exported flat image for this session.
 String editorSuggestedFilename({required int sessionId}) => RustLib.instance.api
@@ -68,7 +94,10 @@ EditorStateResult editorSetFocal({
 );
 
 /// Set all view parameters. The horizon correction is in the same sign
-/// convention as the horizon bar. The aspect ratio is fixed for the session.
+/// convention as the horizon bar. The aspect ratio and projection are fixed
+/// for the session. A zero `focal_35mm` keeps the current horizontal FOV;
+/// this is used by precise yaw/pitch controls when a wide cylindrical view
+/// has no finite 35 mm-equivalent focal.
 EditorStateResult editorSetView({
   required int sessionId,
   required double yawDeg,
@@ -412,5 +441,33 @@ class FootprintResult {
           cropH == other.cropH &&
           fullW == other.fullW &&
           wrapsLongitude == other.wrapsLongitude &&
+          error == other.error;
+}
+
+class PreviewFrameResult {
+  final int width;
+  final int height;
+  final Uint8List rgba;
+  final String? error;
+
+  const PreviewFrameResult({
+    required this.width,
+    required this.height,
+    required this.rgba,
+    this.error,
+  });
+
+  @override
+  int get hashCode =>
+      width.hashCode ^ height.hashCode ^ rgba.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PreviewFrameResult &&
+          runtimeType == other.runtimeType &&
+          width == other.width &&
+          height == other.height &&
+          rgba == other.rgba &&
           error == other.error;
 }

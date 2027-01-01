@@ -12,7 +12,7 @@ use crate::imageio::ImageError;
 use crate::prepared::PreparedSource;
 use crate::prepared_export::{create_cpu_backend, ExportTileJob, OUTPUT_TILE_EDGE};
 use crate::prepared_gpu::create_gpu_backend;
-use crate::render::{render_tiles, RenderScheduleError, TileBackend};
+use crate::render::{render_tiles, TileBackend};
 use crate::resample::ResampleError;
 use crate::view::{OutputPlan, Projection, View};
 
@@ -215,4 +215,65 @@ fn render_preview_jobs(
         cancelled,
     )
     .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpano::{Pose, ValidationState};
+    use crate::view::Aspect;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_PREVIEW_TEST: AtomicU64 = AtomicU64::new(1);
+
+    fn geometry_for(width: u32, height: u32) -> PanoGeometry {
+        PanoGeometry {
+            full_w: width as f64,
+            full_h: height as f64,
+            crop_w: width as f64,
+            crop_h: height as f64,
+            left: 0.0,
+            top: 0.0,
+            source_w: width,
+            source_h: height,
+            wraps_longitude: true,
+            exif_orientation: 1,
+            pose: Pose::default(),
+            use_panorama_viewer: Some(true),
+            warnings: Vec::new(),
+            state: ValidationState::Ok,
+        }
+    }
+
+    #[test]
+    fn preview_source_renders_rgba_frame_through_scheduler() {
+        let width = 128u32;
+        let height = 64u32;
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                rgba.push((x * 2) as u8);
+                rgba.push((y * 4) as u8);
+                rgba.push(96);
+                rgba.push(255);
+            }
+        }
+        let geometry = geometry_for(width, height);
+        let directory = std::env::temp_dir().join(format!(
+            "un360-preview-scheduler-{}-{}",
+            std::process::id(),
+            NEXT_PREVIEW_TEST.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let source = PreviewSource::from_srgb_rgba(&geometry, width, height, &rgba, &directory).unwrap();
+        let view = View::from_euler(0.0, 0.0, 0.0, 60.0_f64.to_radians(), Aspect::R16x9);
+        let frame = source.render_frame(&view, &|| false).unwrap();
+        assert_eq!((frame.width, frame.height), (768, 432));
+        assert_eq!(frame.rgba.len(), 768 * 432 * 4);
+        assert!(frame.rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(frame.rgba.chunks_exact(4).any(|pixel| pixel[0] != 0 || pixel[1] != 0));
+        drop(source);
+        assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 }

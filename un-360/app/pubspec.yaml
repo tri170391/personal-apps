@@ -64,9 +64,6 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
-  shaders:
-    - shaders/preview.frag
-
   assets:
     - assets/un360_icon.png
 
