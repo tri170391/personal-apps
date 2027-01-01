@@ -53,6 +53,7 @@ pub trait TileBackend<J, T>: Send + Sync {
 enum WorkerMessage<T> {
     Progress { job: usize, fraction: f32 },
     Tile { job: usize, tile: T },
+    BackendFailed { error: String },
     Failed { job: usize, error: String },
 }
 
@@ -101,7 +102,7 @@ where
                 let mut worker = match backend.create_worker() {
                     Ok(worker) => worker,
                     Err(error) => {
-                        let _ = sender.send(WorkerMessage::Failed { job: 0, error });
+                        let _ = sender.send(WorkerMessage::BackendFailed { error });
                         stop.store(true, Ordering::Relaxed);
                         return;
                     }
@@ -192,6 +193,12 @@ where
                         result = Err(RenderScheduleError::Worker(format!(
                             "job {job}: {error}"
                         )));
+                    }
+                }
+                Ok(WorkerMessage::BackendFailed { error }) => {
+                    stop.store(true, Ordering::Relaxed);
+                    if result.is_ok() {
+                        result = Err(RenderScheduleError::Backend(error));
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
