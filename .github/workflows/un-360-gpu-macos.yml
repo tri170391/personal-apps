@@ -1,0 +1,26 @@
+name: Un-360 GPU macOS check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gpu:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run GPU tile assembly test
+        working-directory: un-360/core
+        run: cargo test gpu_ewa_multi_tile_matches_single_job_when_an_adapter_is_available -- --nocapture
+
+      - name: Run persistent preview GPU test
+        working-directory: un-360/core
+        run: cargo test preview_source_reuses_gpu_session_when_an_adapter_is_available -- --nocapture

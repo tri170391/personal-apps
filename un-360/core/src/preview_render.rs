@@ -5,17 +5,17 @@
 //! scheduler, with the parallel CPU backend as fallback.  Presentation is
 //! deliberately left to the caller.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use crate::auto_render::{render_auto, AutoRenderError};
 use crate::gpu::GpuAdapterInfo;
 use crate::gpano::PanoGeometry;
-use crate::imageio::ImageError;
+use crate::imageio::{prefilter_levels_for, ImageError};
 use crate::prepared::PreparedSource;
-use crate::prepared_export::{ExportTileJob, OUTPUT_TILE_EDGE};
+use crate::prepared_export::{create_cpu_backend, ExportTileJob, OUTPUT_TILE_EDGE};
+use crate::prepared_gpu::PreviewGpuWorker;
 use crate::render::{render_tiles, TileBackend};
-use crate::resample::ResampleError;
+use crate::resample::{view_uses_prefilter, PrefilterLevel, ResampleError};
 use crate::view::{OutputPlan, Projection, View};
 
 const PREVIEW_MAX_WIDTH: u32 = 768;
@@ -24,6 +24,14 @@ const PREVIEW_MAX_WIDTH: u32 = 768;
 pub struct PreviewSource {
     geometry: PanoGeometry,
     source: Arc<PreparedSource>,
+    prefilter_levels: Vec<PrefilterLevel>,
+    gpu: Mutex<PreviewGpuCache>,
+}
+
+enum PreviewGpuCache {
+    Missing,
+    Ready(PreviewGpuWorker),
+    Unavailable(String),
 }
 
 /// One rendered preview frame in RGBA8 sRGB order.
@@ -86,6 +94,8 @@ impl PreviewSource {
         Ok(Self {
             geometry: preview_geometry,
             source,
+            prefilter_levels: prefilter_levels_for(width as usize, height as usize),
+            gpu: Mutex::new(PreviewGpuCache::Missing),
         })
     }
 
@@ -118,28 +128,106 @@ impl PreviewSource {
             }
         }
         let mut rgb = vec![0u8; width * height * 3];
-        let outcome = render_auto(
+        let prefilter_needed = match view_uses_prefilter(
             &self.geometry,
             view,
-            plan,
-            Arc::clone(&self.source),
+            &plan,
+            &self.prefilter_levels,
             cancelled,
-            &mut |backend| {
+        ) {
+            Ok(value) => value,
+            Err(ResampleError::Cancelled) => return Err(ImageError::Cancelled),
+            Err(error) => return Err(ImageError::Resample(error)),
+        };
+        let mut used_gpu = false;
+        let mut gpu: Option<GpuAdapterInfo> = None;
+        let mut fallback_reason: Option<String> = None;
+        if prefilter_needed {
+            fallback_reason = Some("the view selects a prefilter level".into());
+        } else {
+            let mut cache = self
+                .gpu
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if matches!(&*cache, PreviewGpuCache::Missing) {
+                let session = match self.source.open_reader() {
+                    Ok(mut reader) => PreviewGpuWorker::new_full_source(
+                        Arc::new(self.geometry.clone()),
+                        view,
+                        plan,
+                        &mut reader,
+                        PREVIEW_MAX_WIDTH as usize,
+                        PREVIEW_MAX_WIDTH as usize,
+                    ),
+                    Err(error) => Err(error.to_string()),
+                };
+                *cache = match session {
+                    Ok(worker) => PreviewGpuCache::Ready(worker),
+                    Err(error) => PreviewGpuCache::Unavailable(error),
+                };
+            }
+            let frame_job = ExportTileJob {
+                x0: 0,
+                x1: width,
+                y0: 0,
+                y1: height,
+            };
+            let mut replace_cache: Option<PreviewGpuCache> = None;
+            match &mut *cache {
+                PreviewGpuCache::Ready(worker) => {
+                    gpu = Some(worker.adapter().clone());
+                    worker.set_frame(view, plan);
+                    match worker.render_job(&frame_job, &mut |_| {}, cancelled) {
+                        Ok(tile) => {
+                            if tile.len() == rgb.len() {
+                                rgb.copy_from_slice(&tile);
+                                used_gpu = true;
+                            } else {
+                                let error = format!(
+                                    "GPU preview tile has {} bytes, expected {}",
+                                    tile.len(),
+                                    rgb.len()
+                                );
+                                fallback_reason = Some(error.clone());
+                                replace_cache = Some(PreviewGpuCache::Unavailable(error));
+                            }
+                        }
+                        Err(error) => {
+                            if cancelled() {
+                                return Err(ImageError::Cancelled);
+                            }
+                            fallback_reason = Some(error.clone());
+                            replace_cache = Some(PreviewGpuCache::Unavailable(error));
+                        }
+                    }
+                }
+                PreviewGpuCache::Unavailable(reason) => {
+                    fallback_reason = Some(reason.clone());
+                }
+                PreviewGpuCache::Missing => {
+                    fallback_reason = Some("the GPU preview worker was not created".into());
+                }
+            }
+            if let Some(next) = replace_cache {
+                *cache = next;
+            }
+        }
+        if !used_gpu {
+            rgb.fill(0);
+            let backend = create_cpu_backend(&self.geometry, view, plan, Arc::clone(&self.source));
+            if let Err(error) =
                 render_preview_jobs(backend.as_ref(), &jobs, &mut rgb, width, cancelled)
-            },
-        );
-        let (_, report) = match outcome {
-            Ok(outcome) => outcome,
-            Err(AutoRenderError::Cancelled) => return Err(ImageError::Cancelled),
-            Err(AutoRenderError::Failed {
-                gpu_reason,
-                cpu_reason,
-            }) => {
+            {
+                if cancelled() {
+                    return Err(ImageError::Cancelled);
+                }
                 return Err(ImageError::Scratch(format!(
-                    "preview GPU unavailable ({gpu_reason}); CPU fallback failed ({cpu_reason})"
+                    "preview GPU unavailable ({}); CPU fallback failed ({error})",
+                    fallback_reason.as_deref().unwrap_or("unknown reason")
                 )));
             }
-        };
+        }
+        let fallback_reason = if used_gpu { None } else { fallback_reason };
         let mut rgba = Vec::with_capacity(width * height * 4);
         for pixel in rgb.chunks_exact(3) {
             rgba.extend_from_slice(pixel);
@@ -149,9 +237,9 @@ impl PreviewSource {
             width: plan.width,
             height: plan.height,
             rgba,
-            used_gpu: report.used_gpu,
-            gpu: report.gpu,
-            fallback_reason: report.fallback_reason,
+            used_gpu,
+            gpu,
+            fallback_reason,
             elapsed_ms: started.elapsed().as_millis().min(u32::MAX as u128) as u32,
             source_width: self.geometry.source_w,
             source_height: self.geometry.source_h,
@@ -277,6 +365,64 @@ mod tests {
         assert!(frame.rgba.chunks_exact(4).any(|pixel| pixel[0] != 0 || pixel[1] != 0));
         drop(source);
         assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn preview_source_reuses_gpu_session_when_an_adapter_is_available() {
+        if crate::gpu::GpuContext::new().is_err() {
+            return;
+        }
+        let width = 128u32;
+        let height = 64u32;
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                rgba.push((x * 2) as u8);
+                rgba.push((y * 4) as u8);
+                rgba.push(96);
+                rgba.push(255);
+            }
+        }
+        let geometry = geometry_for(width, height);
+        let directory = std::env::temp_dir().join(format!(
+            "un360-preview-gpu-cache-{}-{}",
+            std::process::id(),
+            NEXT_PREVIEW_TEST.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let source =
+            PreviewSource::from_srgb_rgba(&geometry, width, height, &rgba, &directory).unwrap();
+        let first_view =
+            View::from_euler(0.0, 0.0, 0.0, 60.0_f64.to_radians(), Aspect::R16x9);
+        let first = source.render_frame(&first_view, &|| false).unwrap();
+        assert!(
+            first.used_gpu,
+            "preview did not use the GPU: {:?}",
+            first.fallback_reason
+        );
+        assert!(matches!(
+            &*source.gpu.lock().unwrap(),
+            PreviewGpuCache::Ready(_)
+        ));
+        let second_view = View::from_euler(
+            0.35,
+            0.15,
+            0.0,
+            50.0_f64.to_radians(),
+            Aspect::R16x9,
+        );
+        let second = source.render_frame(&second_view, &|| false).unwrap();
+        assert!(
+            second.used_gpu,
+            "second preview frame did not reuse the GPU session: {:?}",
+            second.fallback_reason
+        );
+        assert!(matches!(
+            &*source.gpu.lock().unwrap(),
+            PreviewGpuCache::Ready(_)
+        ));
+        drop(source);
         let _ = std::fs::remove_dir_all(&directory);
     }
 }

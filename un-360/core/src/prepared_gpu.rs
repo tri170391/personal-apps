@@ -26,6 +26,38 @@ const LUT_SEGMENTS: usize = 8192;
 const PARAM_BYTES: usize = 144;
 static NEXT_GPU_TEST: AtomicU64 = AtomicU64::new(1);
 
+fn make_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    params: &wgpu::Buffer,
+    source_view: &wgpu::TextureView,
+    lut: &wgpu::Buffer,
+    output: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("un360-gpu-ewa"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: params.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(source_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: lut.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: output.as_entire_binding(),
+            },
+        ],
+    })
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GpuBackendDiagnostics {
     pub adapter: Option<GpuAdapterInfo>,
@@ -235,6 +267,8 @@ impl TileBackend<ExportTileJob, Vec<u8>> for GpuExportBackend {
             self.plan,
             &mut reader,
             self.region,
+            OUTPUT_TILE_EDGE,
+            OUTPUT_TILE_EDGE,
             self.diagnostics.as_ref(),
         )?;
         Ok(Box::new(worker))
@@ -285,6 +319,10 @@ struct GpuExportWorker {
     source_view: wgpu::TextureView,
     _source_texture: wgpu::Texture,
     region: (usize, usize, usize, usize),
+    output: wgpu::Buffer,
+    staging: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    max_tile_bytes: u64,
 }
 
 impl GpuExportWorker {
@@ -294,6 +332,8 @@ impl GpuExportWorker {
         plan: OutputPlan,
         reader: &mut crate::prepared::PreparedTileReader,
         region: (usize, usize, usize, usize),
+        max_tile_width: usize,
+        max_tile_height: usize,
         diagnostics: Option<&SharedGpuBackendDiagnostics>,
     ) -> Result<Self, String> {
         let (region_x, region_x1, region_y, region_y1) = region;
@@ -316,6 +356,15 @@ impl GpuExportWorker {
         if region_w > max_dimension || region_h > max_dimension {
             return Err(format!(
                 "GPU source region {region_w}x{region_h} exceeds the {max_dimension}-pixel texture limit"
+            ));
+        }
+        let source_bytes = (region_w as u64)
+            .checked_mul(region_h as u64)
+            .and_then(|pixels| pixels.checked_mul(16))
+            .ok_or_else(|| "GPU source region size overflow".to_string())?;
+        if source_bytes > GPU_MAX_SOURCE_BYTES {
+            return Err(format!(
+                "GPU source region needs {source_bytes} bytes, above the {GPU_MAX_SOURCE_BYTES}-byte budget"
             ));
         }
         let mut pixels = Vec::with_capacity(region_w * region_h * 16);
@@ -363,6 +412,7 @@ impl GpuExportWorker {
             },
         );
         let source_view = source_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        drop(pixels);
         let mut lut_values = Vec::with_capacity(LUT_SEGMENTS + 1);
         for index in 0..=LUT_SEGMENTS {
             let radius = EWA_LANCZOS_SHARP_SUPPORT * index as f64 / LUT_SEGMENTS as f64;
@@ -398,6 +448,30 @@ impl GpuExportWorker {
             cache: None,
         });
         let layout = pipeline.get_bind_group_layout(0);
+        let max_tile_bytes = (max_tile_width.max(1) as u64)
+            .checked_mul(max_tile_height.max(1) as u64)
+            .and_then(|pixels| pixels.checked_mul(16))
+            .ok_or_else(|| "GPU tile buffer size overflow".to_string())?;
+        let output = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("un360-gpu-output"),
+            size: max_tile_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("un360-gpu-staging"),
+            size: max_tile_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = make_bind_group(
+            device,
+            &layout,
+            &params,
+            &source_view,
+            &lut,
+            &output,
+        );
         Ok(Self {
             geometry,
             view,
@@ -410,6 +484,10 @@ impl GpuExportWorker {
             source_view,
             _source_texture: source_texture,
             region,
+            output,
+            staging,
+            bind_group,
+            max_tile_bytes,
         })
     }
 
@@ -453,64 +531,22 @@ impl GpuExportWorker {
         debug_assert_eq!(bytes.len(), PARAM_BYTES);
         bytes
     }
-}
 
-fn push_f32(bytes: &mut Vec<u8>, value: f32) {
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
-
-impl TileWorker<ExportTileJob, Vec<u8>> for GpuExportWorker {
-    fn render(
-        &mut self,
+    fn render_tile(
+        &self,
         job: &ExportTileJob,
-        progress: &mut dyn FnMut(f32),
+        output: &wgpu::Buffer,
+        staging: &wgpu::Buffer,
+        bind_group: &wgpu::BindGroup,
+        output_size: u64,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>, String> {
-        if cancelled() {
-            return Err("cancelled".into());
-        }
-        progress(0.0);
         let device = self.context.device();
         let queue = self.context.queue();
         let tile_width = job.x1 - job.x0;
         let tile_height = job.y1 - job.y0;
-        let output_size = (tile_width * tile_height * 16) as u64;
-        let output = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("un360-gpu-output"),
-            size: output_size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("un360-gpu-staging"),
-            size: output_size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let params = self.params_bytes(job);
         queue.write_buffer(&self.params, 0, &params);
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("un360-gpu-ewa"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self.source_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: self.lut.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: output.as_entire_binding(),
-                },
-            ],
-        });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("un360-gpu-ewa"),
         });
@@ -520,16 +556,16 @@ impl TileWorker<ExportTileJob, Vec<u8>> for GpuExportWorker {
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &bind_group, &[]);
+            pass.set_bind_group(0, bind_group, &[]);
             pass.dispatch_workgroups(
                 (tile_width as u32).div_ceil(8),
                 (tile_height as u32).div_ceil(8),
                 1,
             );
         }
-        encoder.copy_buffer_to_buffer(&output, 0, &staging, 0, output_size);
+        encoder.copy_buffer_to_buffer(output, 0, staging, 0, output_size);
         queue.submit(Some(encoder.finish()));
-        let slice = staging.slice(..);
+        let slice = staging.slice(..output_size);
         let (sender, receiver) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
@@ -559,8 +595,123 @@ impl TileWorker<ExportTileJob, Vec<u8>> for GpuExportWorker {
         }
         drop(mapped);
         staging.unmap();
+        Ok(rgb)
+    }
+}
+
+fn push_f32(bytes: &mut Vec<u8>, value: f32) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+
+impl TileWorker<ExportTileJob, Vec<u8>> for GpuExportWorker {
+    fn render(
+        &mut self,
+        job: &ExportTileJob,
+        progress: &mut dyn FnMut(f32),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        if cancelled() {
+            return Err("cancelled".into());
+        }
+        progress(0.0);
+        let device = self.context.device();
+        let tile_width = job.x1 - job.x0;
+        let tile_height = job.y1 - job.y0;
+        let output_size = (tile_width as u64)
+            .checked_mul(tile_height as u64)
+            .and_then(|pixels| pixels.checked_mul(16))
+            .ok_or_else(|| "GPU output tile size overflow".to_string())?;
+        let rgb = if output_size <= self.max_tile_bytes {
+            self.render_tile(
+                job,
+                &self.output,
+                &self.staging,
+                &self.bind_group,
+                output_size,
+                cancelled,
+            )?
+        } else {
+            let output = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("un360-gpu-output-oversize"),
+                size: output_size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("un360-gpu-staging-oversize"),
+                size: output_size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bind_group = make_bind_group(
+                device,
+                &self.layout,
+                &self.params,
+                &self.source_view,
+                &self.lut,
+                &output,
+            );
+            self.render_tile(job, &output, &staging, &bind_group, output_size, cancelled)?
+        };
         progress(1.0);
         Ok(rgb)
+    }
+}
+
+/// Persistent GPU worker for preview frames.
+///
+/// The preview proxy is uploaded once, in full, instead of recomputing and
+/// re-uploading a view-dependent source region for every frame.  Frame changes
+/// only refresh the view/plan parameters, so the device, pipeline, LUT,
+/// source texture, buffers and bind group stay alive for the editing session.
+pub(crate) struct PreviewGpuWorker {
+    worker: GpuExportWorker,
+}
+
+impl PreviewGpuWorker {
+    pub(crate) fn new_full_source(
+        geometry: Arc<PanoGeometry>,
+        view: &View,
+        plan: OutputPlan,
+        reader: &mut crate::prepared::PreparedTileReader,
+        max_tile_width: usize,
+        max_tile_height: usize,
+    ) -> Result<Self, String> {
+        let source_w = geometry.source_w as usize;
+        let source_h = geometry.source_h as usize;
+        if source_w == 0 || source_h == 0 {
+            return Err("the preview source has no pixels".into());
+        }
+        let region = (0, source_w - 1, 0, source_h - 1);
+        let worker = GpuExportWorker::new(
+            geometry,
+            Arc::new(view.clone()),
+            plan,
+            reader,
+            region,
+            max_tile_width,
+            max_tile_height,
+            None,
+        )?;
+        Ok(Self { worker })
+    }
+
+    pub(crate) fn set_frame(&mut self, view: &View, plan: OutputPlan) {
+        self.worker.view = Arc::new(view.clone());
+        self.worker.plan = plan;
+    }
+
+    pub(crate) fn adapter(&self) -> &GpuAdapterInfo {
+        self.worker.context.adapter()
+    }
+
+    pub(crate) fn render_job(
+        &mut self,
+        job: &ExportTileJob,
+        progress: &mut dyn FnMut(f32),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        self.worker.render(job, progress, cancelled)
     }
 }
 
