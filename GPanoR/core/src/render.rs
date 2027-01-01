@@ -6,7 +6,7 @@
 
 use std::f64::consts::PI;
 
-use crate::colour::{linear_to_srgb8, LinearImage};
+use crate::colour::{linear_to_srgb8_dithered, LinearImage};
 use crate::error::{CoreError, Result};
 use crate::geometry::{canvas_point_to_lens, final_pixel_to_lens, lens_in_source};
 use crate::profile::TemplateProfile;
@@ -47,9 +47,9 @@ pub fn render_cpu_bilinear(profile: &TemplateProfile, source: &LinearImage) -> R
                 Some(p) if lens_in_source(profile, &p) => {
                     let c = sample_bilinear(source, p.u, p.v);
                     [
-                        linear_to_srgb8(c[0]),
-                        linear_to_srgb8(c[1]),
-                        linear_to_srgb8(c[2]),
+                        linear_to_srgb8_dithered(c[0], x, y),
+                        linear_to_srgb8_dithered(c[1], x, y),
+                        linear_to_srgb8_dithered(c[2], x, y),
                     ]
                 }
                 _ => [0, 0, 0],
@@ -88,9 +88,9 @@ pub fn render_cpu_ewa(profile: &TemplateProfile, source: &LinearImage) -> Result
                         .and_then(|j| sample_ewa(source, centre.u, centre.v, j))
                         .unwrap_or_else(|| sample_bilinear(source, centre.u, centre.v));
                     [
-                        linear_to_srgb8(sampled[0]),
-                        linear_to_srgb8(sampled[1]),
-                        linear_to_srgb8(sampled[2]),
+                        linear_to_srgb8_dithered(sampled[0], x, y),
+                        linear_to_srgb8_dithered(sampled[1], x, y),
+                        linear_to_srgb8_dithered(sampled[2], x, y),
                     ]
                 }
                 _ => [0, 0, 0],
@@ -285,7 +285,14 @@ mod tests {
         let out = render_cpu_bilinear(&profile, &src).unwrap();
         assert_eq!((out.width, out.height), (96, 75));
         let centre = out.pixels[(75 / 2) as usize * out.width as usize + 48];
-        assert_eq!(centre, [linear_to_srgb8(0.25), linear_to_srgb8(0.5), 255]);
+        assert_eq!(
+            centre,
+            [
+                linear_to_srgb8_dithered(0.25, 48, 37),
+                linear_to_srgb8_dithered(0.5, 48, 37),
+                255,
+            ]
+        );
         assert_eq!(out.pixels[0], [0, 0, 0]);
     }
 
@@ -321,7 +328,14 @@ mod tests {
         let out = render_cpu_ewa(&profile, &src).unwrap();
         assert_eq!((out.width, out.height), (96, 75));
         let centre = out.pixels[(75 / 2) as usize * out.width as usize + 48];
-        assert_eq!(centre, [linear_to_srgb8(0.25), linear_to_srgb8(0.5), 255]);
+        assert_eq!(
+            centre,
+            [
+                linear_to_srgb8_dithered(0.25, 48, 37),
+                linear_to_srgb8_dithered(0.5, 48, 37),
+                255,
+            ]
+        );
         assert_eq!(out.pixels[0], [0, 0, 0]);
     }
 }

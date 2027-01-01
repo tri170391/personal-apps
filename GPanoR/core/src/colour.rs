@@ -105,6 +105,32 @@ pub fn linear_to_srgb8(value: f32) -> u8 {
     (encoded * 255.0 + 0.5).clamp(0.0, 255.0) as u8
 }
 
+const BAYER8: [[u8; 8]; 8] = [
+    [0, 32, 8, 40, 2, 34, 10, 42],
+    [48, 16, 56, 24, 50, 18, 58, 26],
+    [12, 44, 4, 36, 14, 46, 6, 38],
+    [60, 28, 52, 20, 62, 30, 54, 22],
+    [3, 35, 11, 43, 1, 33, 9, 41],
+    [51, 19, 59, 27, 49, 17, 57, 25],
+    [15, 47, 7, 39, 13, 45, 5, 37],
+    [63, 31, 55, 23, 61, 29, 53, 21],
+];
+
+/// Convert a linear-light channel to 8-bit sRGB with deterministic 8x8 ordered
+/// dithering at the final pixel position. Endpoints stay fixed; the threshold
+/// is offset by half a step so the 64 levels are centred and unbiased.
+pub fn linear_to_srgb8_dithered(value: f32, x: u32, y: u32) -> u8 {
+    let v = f64::from(value.clamp(0.0, 1.0));
+    let encoded = if v <= 0.003_130_8 {
+        12.92 * v
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    };
+    let threshold =
+        (f64::from(BAYER8[(y & 7) as usize][(x & 7) as usize]) + 0.5) / 64.0;
+    (encoded * 255.0 + threshold).floor().clamp(0.0, 255.0) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +158,22 @@ mod tests {
     fn srgb_round_trip_endpoints() {
         assert_eq!(linear_to_srgb8(0.0), 0);
         assert_eq!(linear_to_srgb8(1.0), 255);
+        assert_eq!(linear_to_srgb8_dithered(0.0, 0, 0), 0);
+        assert_eq!(linear_to_srgb8_dithered(1.0, 7, 7), 255);
+    }
+
+    #[test]
+    fn ordered_dither_spans_neighbouring_codes() {
+        let mut low = 255u8;
+        let mut high = 0u8;
+        for y in 0..8 {
+            for x in 0..8 {
+                let value = linear_to_srgb8_dithered(0.5, x, y);
+                low = low.min(value);
+                high = high.max(value);
+            }
+        }
+        assert!(high - low <= 1, "dither spread {low}..={high}");
+        assert!(high > low, "the chosen value should span two codes");
     }
 }
