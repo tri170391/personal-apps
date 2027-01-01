@@ -1,0 +1,99 @@
+name: Un-360 iOS build
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "un-360/app/**"
+      - "un-360/core/**"
+      - ".github/workflows/un-360-ios.yml"
+  pull_request:
+    branches: [ main ]
+    paths:
+      - "un-360/app/**"
+      - "un-360/core/**"
+      - ".github/workflows/un-360-ios.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: un-360-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: Build unsigned iOS arm64 IPA
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: un-360/app/rust -> target
+
+      - name: Install Flutter 3.50.4
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.4"
+          cache: true
+
+      - name: Resolve Flutter packages
+        working-directory: un-360/app
+        run: flutter pub get
+
+      - name: Analyze Flutter code
+        working-directory: un-360/app
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Test Flutter UI at phone sizes
+        working-directory: un-360/app
+        run: flutter test
+
+      - name: Build unsigned iOS release
+        working-directory: un-360/app
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        working-directory: un-360/app
+        run: |
+          set -euo pipefail
+          app="build/ios/iphoneos/Runner.app"
+          test -d "$app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist"
+          lipo -info "$app/Runner"
+          rm -rf Payload dist
+          mkdir -p Payload dist
+          cp -R "$app" Payload/Runner.app
+          zip -qry dist/un-360-ios-arm64-release.ipa Payload
+          sha256sum dist/un-360-ios-arm64-release.ipa | tee dist/un-360-ios-arm64-release.ipa.sha256
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: un-360-ios-arm64-release
+          path: |
+            un-360/app/dist/un-360-ios-arm64-release.ipa
+            un-360/app/dist/un-360-ios-arm64-release.ipa.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload unsigned IPA to DSH-artifacts
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: ./.github/actions/upload-to-drive
+        with:
+          source: un-360/app/dist/un-360-ios-arm64-release.ipa
+          destination: Un-360/Un-360-ios-arm64-release.ipa
+          rclone_config_b64: ${{ secrets.RCLONE_CONFIG_B64 }}
+          folder_id: ${{ secrets.GDRIVE_ARTIFACTS_FOLDER_ID }}
