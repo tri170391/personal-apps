@@ -362,6 +362,50 @@ mod tests {
         fs::write(path, b)
     }
 
+    /// Same synthetic TIFF as `write_tiff`, but with RGB16 samples. The RGB16
+    /// values are exactly 257 times the RGB8 values, so the two pipelines must
+    /// produce identical JPEG bytes.
+    fn write_tiff_16(path: &Path, width: u32, height: u32, icc: &[u8]) -> std::io::Result<()> {
+        let entries = 11u16;
+        let ifd_size = 2usize + entries as usize * 12 + 4;
+        let bits_offset = 8 + ifd_size;
+        let icc_offset = bits_offset + 6;
+        let image_offset = icc_offset + icc.len() + (icc.len() % 2);
+        let image_len = width as usize * height as usize * 3 * 2;
+
+        let mut b = Vec::new();
+        b.extend_from_slice(b"II");
+        b.extend_from_slice(&42u16.to_le_bytes());
+        b.extend_from_slice(&8u32.to_le_bytes());
+        b.extend_from_slice(&entries.to_le_bytes());
+        add_entry(&mut b, 256, 4, 1, width);
+        add_entry(&mut b, 257, 4, 1, height);
+        add_entry(&mut b, 258, 3, 3, bits_offset as u32);
+        add_entry(&mut b, 259, 3, 1, 1);
+        add_entry(&mut b, 262, 3, 1, 2);
+        add_entry(&mut b, 273, 4, 1, image_offset as u32);
+        add_entry(&mut b, 277, 3, 1, 3);
+        add_entry(&mut b, 278, 4, 1, height);
+        add_entry(&mut b, 279, 4, 1, image_len as u32);
+        add_entry(&mut b, 284, 3, 1, 1);
+        add_entry(&mut b, 34675, 7, icc.len() as u32, icc_offset as u32);
+        b.extend_from_slice(&0u32.to_le_bytes());
+        for _ in 0..3 {
+            b.extend_from_slice(&16u16.to_le_bytes());
+        }
+        b.extend_from_slice(icc);
+        if icc.len() % 2 == 1 {
+            b.push(0);
+        }
+        assert_eq!(b.len(), image_offset);
+        for _ in 0..width as usize * height as usize {
+            for value in [10u16, 128, 240] {
+                b.extend_from_slice(&(value * 257).to_le_bytes());
+            }
+        }
+        fs::write(path, b)
+    }
+
     fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         haystack.windows(needle.len()).any(|window| window == needle)
     }
@@ -397,6 +441,34 @@ mod tests {
         assert!(bytes.windows(xmp_prefix.len()).any(|w| w == xmp_prefix));
         let field = b"GPano:ProjectionType=";
         assert!(bytes.windows(field.len()).any(|w| w == field));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rgb16_tiff_matches_rgb8_pipeline_output() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("gpanor-rgb16-{}-{stamp}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let icc = srgb_icc_profile().unwrap();
+        let input8 = dir.join("input8.tif");
+        let input16 = dir.join("input16.tif");
+        let output8 = dir.join("output8.jpg");
+        let output16 = dir.join("output16.jpg");
+        write_tiff(&input8, 64, 48, &icc).unwrap();
+        write_tiff_16(&input16, 64, 48, &icc).unwrap();
+        let options = ProcessOptions {
+            backend: RenderBackend::Cpu,
+            ..ProcessOptions::default()
+        };
+        let report8 = process_tiff(&input8, &output8, &small_profile(), options).unwrap();
+        let report16 = process_tiff(&input16, &output16, &small_profile(), options).unwrap();
+        assert_eq!((report8.width, report8.height), (96, 75));
+        assert_eq!((report16.width, report16.height), (96, 75));
+        assert_eq!(fs::read(&output8).unwrap(), fs::read(&output16).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
 
