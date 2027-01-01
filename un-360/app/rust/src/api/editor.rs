@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use un360_core::{
-    export_jpeg_prepared, export_jpeg_with_progress_scratch, focal_35mm_equiv_from_hfov,
+    export_jpeg_prepared_auto, export_jpeg_with_progress_scratch, focal_35mm_equiv_from_hfov,
     hfov_from_35mm_equiv, Aspect, PanoGeometry, Projection, SourcePoint, View,
 };
 
@@ -758,7 +758,7 @@ pub fn editor_export_start(session_id: u32, output_path: String) -> ExportStartR
                     .map_err(|error| format!("cannot create output directory: {error}"))?;
             }
             let scratch_dir = final_path.parent().unwrap_or_else(|| Path::new("."));
-            let prepared = export_jpeg_prepared(
+            let prepared = export_jpeg_prepared_auto(
                 &geometry,
                 &view,
                 &bytes,

@@ -171,6 +171,24 @@ pub fn export_jpeg_prepared(
         return Err(ImageError::Cancelled);
     }
     progress(0.25);
+    let backend = Box::new(PreparedExportBackend {
+        geometry: Arc::new(geometry.clone()),
+        view: Arc::new(view.clone()),
+        plan,
+        source: Arc::clone(&prepared),
+        workers: worker_count(),
+    });
+    render_prepared_output(plan, backend, scratch_dir, source_jpeg, progress, cancelled)
+}
+
+fn render_prepared_output(
+    plan: OutputPlan,
+    backend: Box<dyn TileBackend<ExportTileJob, Vec<u8>>>,
+    scratch_dir: &Path,
+    source_jpeg: &[u8],
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, ImageError> {
     let width = plan.width as usize;
     let height = plan.height as usize;
     let tiles_x = width.div_ceil(OUTPUT_TILE_EDGE);
@@ -190,15 +208,8 @@ pub fn export_jpeg_prepared(
     }
 
     let mut output = create_output_file(scratch_dir, width, height)?;
-    let backend = PreparedExportBackend {
-        geometry: Arc::new(geometry.clone()),
-        view: Arc::new(view.clone()),
-        plan,
-        source: Arc::clone(&prepared),
-        workers: worker_count(),
-    };
     let render_result = render_tiles(
-        &backend,
+        backend.as_ref(),
         &jobs,
         &mut |fraction| progress(0.25 + fraction * 0.60),
         &mut |job, rgb| {
@@ -220,7 +231,6 @@ pub fn export_jpeg_prepared(
         return Err(ImageError::Cancelled);
     }
     drop(backend);
-    drop(prepared);
     progress(0.85);
     output
         .file
@@ -256,6 +266,65 @@ pub fn export_jpeg_prepared(
     let rewritten = rewrite_jpeg_metadata(source_jpeg, &encoded)?;
     progress(1.0);
     Ok(rewritten)
+}
+
+/// Export using the GPU EWA backend when it can handle the view, with the
+/// prepared-source CPU backend as fallback.  The JPEG encode and metadata
+/// rewrite always stay on the CPU.
+pub fn export_jpeg_prepared_auto(
+    geometry: &PanoGeometry,
+    view: &View,
+    source_jpeg: &[u8],
+    scratch_dir: &Path,
+    progress: &mut dyn FnMut(f32),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, ImageError> {
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(0.0);
+    let plan = geometry
+        .plan_output(view)
+        .ok_or(ImageError::Resample(ResampleError::NoOutputPlan))?;
+    validate_output_dimensions(plan.width, plan.height)?;
+    let prepared = Arc::new(PreparedSource::from_jpeg(geometry, source_jpeg, scratch_dir)?);
+    if cancelled() {
+        return Err(ImageError::Cancelled);
+    }
+    progress(0.25);
+    match crate::prepared_gpu::create_gpu_backend(
+        geometry,
+        view,
+        plan,
+        Arc::clone(&prepared),
+        cancelled,
+    ) {
+        Ok(backend) => match render_prepared_output(
+            plan,
+            backend,
+            scratch_dir,
+            source_jpeg,
+            progress,
+            cancelled,
+        ) {
+            Ok(encoded) => return Ok(encoded),
+            Err(error) if cancelled() => return Err(error),
+            Err(_) => {
+                // A missing adapter, a failed pipeline, or a rejected GPU
+                // job falls through to the CPU prepared-source scheduler.
+                progress(0.25);
+            }
+        },
+        Err(_) => {}
+    }
+    let backend = Box::new(PreparedExportBackend {
+        geometry: Arc::new(geometry.clone()),
+        view: Arc::new(view.clone()),
+        plan,
+        source: Arc::clone(&prepared),
+        workers: worker_count(),
+    });
+    render_prepared_output(plan, backend, scratch_dir, source_jpeg, progress, cancelled)
 }
 
 #[cfg(test)]

@@ -28,7 +28,7 @@ pub use imageio::{
     export_jpeg_with_progress, export_jpeg_with_progress_scratch, render_jpeg_pixels,
     render_jpeg_pixels_with_progress, DecodedImage, ImageError, PreviewImage,
 };
-pub use prepared_export::export_jpeg_prepared;
+pub use prepared_export::{export_jpeg_prepared, export_jpeg_prepared_auto};
 pub use resample::{
     ewa_lanczos_sharp_weight, jinc, render_ewa, render_ewa_with_progress, EWA_LANCZOS_SHARP_BLUR,
     EWA_LANCZOS_SHARP_SUPPORT, JINC_FIRST_ZERO, JINC_THIRD_ZERO, LinearImage,
