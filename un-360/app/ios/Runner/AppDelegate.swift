@@ -41,7 +41,7 @@ import UniformTypeIdentifiers
       result(FlutterError(code: "gallery_unavailable", message: "The gallery picker could not be presented.", details: nil))
       return
     }
-    let configuration = PHPickerConfiguration()
+    var configuration = PHPickerConfiguration()
     configuration.filter = .images
     configuration.selectionLimit = 1
     configuration.preferredAssetRepresentationMode = .current
