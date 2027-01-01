@@ -74,7 +74,7 @@ pub fn render_tiles<J, T, B>(
 where
     J: Sync,
     T: Send,
-    B: TileBackend<J, T>,
+    B: TileBackend<J, T> + ?Sized,
 {
     if cancelled() {
         return Err(RenderScheduleError::Cancelled);
