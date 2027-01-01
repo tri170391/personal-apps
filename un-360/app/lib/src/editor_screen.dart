@@ -849,14 +849,6 @@ class _EditorScreenState extends State<EditorScreen> {
           const SizedBox(height: 14),
           Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
           const SizedBox(height: 8),
-          _buildFocalSection(context, scheme, textTheme),
-          const SizedBox(height: 10),
-          Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
-          const SizedBox(height: 8),
-          _buildFineControls(context, scheme, textTheme),
-          const SizedBox(height: 14),
-          Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
-          const SizedBox(height: 8),
           _panelLabel(scheme, textTheme, 'FRAME'),
           const SizedBox(height: 10),
           MinimapView(
@@ -873,6 +865,10 @@ class _EditorScreenState extends State<EditorScreen> {
               height: 1.35,
             ),
           ),
+          const SizedBox(height: 14),
+          Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
+          const SizedBox(height: 8),
+          _buildFramingSection(context, scheme, textTheme),
           const SizedBox(height: 14),
           Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
           const SizedBox(height: 8),
@@ -1041,23 +1037,35 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
+  Widget _buildFramingSection(
+    BuildContext context,
+    ColorScheme scheme,
+    TextTheme textTheme,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _panelLabel(scheme, textTheme, 'FRAMING'),
+        const SizedBox(height: 8),
+        _buildFocalSection(context, scheme, textTheme),
+        const SizedBox(height: 12),
+        Divider(color: scheme.outlineVariant.withValues(alpha: 0.2)),
+        const SizedBox(height: 8),
+        _buildFineControls(context, scheme, textTheme),
+      ],
+    );
+  }
+
   Widget _buildFineControls(
     BuildContext context,
     ColorScheme scheme,
     TextTheme textTheme,
   ) {
-    return ExpansionTile(
-      tilePadding: EdgeInsets.zero,
-      childrenPadding: const EdgeInsets.only(bottom: 8),
-      title: Text(
-        'Precise framing',
-        style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-      ),
-      subtitle: Text(
-        'Yaw and pitch',
-        style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        _panelLabel(scheme, textTheme, 'YAW & PITCH'),
+        const SizedBox(height: 6),
         _buildAngleControl(
           context,
           scheme,
