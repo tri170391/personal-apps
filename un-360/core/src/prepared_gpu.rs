@@ -544,3 +544,19 @@ impl TileWorker<ExportTileJob, Vec<u8>> for GpuExportWorker {
         Ok(rgb)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_ewa_shader_parses_and_validates() {
+        let module = naga::front::wgsl::parse_str(SHADER).expect("WGSL must parse");
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .expect("WGSL must validate");
+    }
+}

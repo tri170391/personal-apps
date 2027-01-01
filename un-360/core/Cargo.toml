@@ -25,3 +25,4 @@ wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "v
 
 [dev-dependencies]
 jpeg-encoder = "0.7"
+naga = { version = "31", default-features = false, features = ["wgsl-in"] }
