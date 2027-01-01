@@ -1477,6 +1477,8 @@ class _EditorScreenState extends State<EditorScreen> {
       builder: (sheetContext) {
         final scheme = Theme.of(sheetContext).colorScheme;
         final textTheme = Theme.of(sheetContext).textTheme;
+        final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
+        final needsPrefilterCpu = _previewDiagnostics?.needsPrefilter ?? false;
         final suggestedName = editorSuggestedFilename(
           sessionId: widget.sessionId,
         );
@@ -1531,6 +1533,48 @@ class _EditorScreenState extends State<EditorScreen> {
                         height: 1.35,
                       ),
                     ),
+                    if (needsPrefilterCpu) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFF3B2F00)
+                              : const Color(0xFFFFF8E1),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isDark
+                                ? const Color(0xFF806000)
+                                : const Color(0xFFFFCA28),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 20,
+                              color: isDark
+                                  ? const Color(0xFFFFCA28)
+                                  : const Color(0xFFB26A00),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'This view needs prefiltering because it includes high-latitude/polar areas, which the GPU export path does not support yet. Export will run on the CPU and may take longer.',
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: isDark
+                                      ? const Color(0xFFFFE082)
+                                      : const Color(0xFF5D4200),
+                                  height: 1.35,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     _infoRow(scheme, textTheme, 'Aspect', _state.aspect),
                     _infoRow(scheme, textTheme, 'Projection', _projectionName),
@@ -1844,6 +1888,9 @@ class _PreviewDiagnostics {
   final int sourceHeight;
 
   bool get usedGpu => mode == 'gpu';
+
+  bool get needsPrefilter =>
+      !usedGpu && fallbackReason == 'the view selects a prefilter level';
 }
 
 class _ExportDiagnostics {
