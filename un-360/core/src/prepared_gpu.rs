@@ -927,15 +927,7 @@ mod tests {
             y1: plan.height as usize,
         };
         let backend =
-            create_gpu_backend_with_limit(
-                &geometry,
-                &view,
-                plan,
-                Arc::clone(&source),
-                &|| false,
-                None,
-                1,
-            )
+            create_gpu_backend(&geometry, &view, plan, Arc::clone(&source), &|| false, None)
                 .unwrap();
         let mut gpu_rgb = Vec::new();
         render_tiles(
