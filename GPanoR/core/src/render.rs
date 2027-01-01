@@ -1,14 +1,23 @@
 //! CPU renderer (v0 bootstrap).
 //!
-//! This first CPU path uses bilinear filtering in linear light. It exists to
-//! prove the fixed geometry, colour pipeline and JPEG/GPano output end to end.
-//! The high-quality EWA reference and the GPU-default backend replace/extend
-//! this path in the next slices.
+//! The CPU reference is an elliptical-weighted-average (EWA) LanczosSharp
+//! renderer in linear light. The bilinear path remains as a fast bootstrap/test
+//! sampler; the GPU-default backend will reuse the EWA sampling design.
+
+use std::f64::consts::PI;
 
 use crate::colour::{linear_to_srgb8, LinearImage};
 use crate::error::{CoreError, Result};
-use crate::geometry::{final_pixel_to_lens, lens_in_source};
+use crate::geometry::{canvas_point_to_lens, final_pixel_to_lens, lens_in_source};
 use crate::profile::TemplateProfile;
+
+/// Blur applied to the Jinc-windowed Jinc kernel (ImageMagick/Robidoux EWA
+/// LanczosSharp design; the Bessel function is computed independently below).
+pub const EWA_LANCZOS_SHARP_BLUR: f64 = 0.989_102_836_755_847_5;
+pub const JINC_FIRST_ZERO: f64 = 1.219_669_891_266_504_5;
+pub const JINC_THIRD_ZERO: f64 = 3.238_315_484_166_236_2;
+/// Effective support radius in output-pixel units.
+pub const EWA_LANCZOS_SHARP_SUPPORT: f64 = JINC_THIRD_ZERO * EWA_LANCZOS_SHARP_BLUR;
 
 /// Interleaved 8-bit sRGB output pixels.
 #[derive(Debug, Clone)]
@@ -53,6 +62,157 @@ pub fn render_cpu_bilinear(profile: &TemplateProfile, source: &LinearImage) -> R
         height: out_h,
         pixels,
     })
+}
+
+/// EWA reference render. A pixel centre outside the source is black; inside
+/// pixels use only in-source taps and renormalise their weights.
+pub fn render_cpu_ewa(profile: &TemplateProfile, source: &LinearImage) -> Result<Rgb8Image> {
+    if source.width != profile.source.width || source.height != profile.source.height {
+        return Err(CoreError::DimensionMismatch {
+            width: source.width,
+            height: source.height,
+            expected_width: profile.source.width,
+            expected_height: profile.source.height,
+        });
+    }
+    let out_w = profile.cropped_width();
+    let out_h = profile.cropped_height();
+    let mut pixels = Vec::with_capacity(out_w as usize * out_h as usize);
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let rgb = match final_pixel_to_lens(profile, x, y) {
+                Some(centre) if lens_in_source(profile, &centre) => {
+                    let gx = f64::from(profile.output.crop_left) + f64::from(x) + 0.5;
+                    let gy = f64::from(profile.output.crop_top) + f64::from(y) + 0.5;
+                    let sampled = jacobian_at(profile, gx, gy)
+                        .and_then(|j| sample_ewa(source, centre.u, centre.v, j))
+                        .unwrap_or_else(|| sample_bilinear(source, centre.u, centre.v));
+                    [
+                        linear_to_srgb8(sampled[0]),
+                        linear_to_srgb8(sampled[1]),
+                        linear_to_srgb8(sampled[2]),
+                    ]
+                }
+                _ => [0, 0, 0],
+            };
+            pixels.push(rgb);
+        }
+    }
+    Ok(Rgb8Image {
+        width: out_w,
+        height: out_h,
+        pixels,
+    })
+}
+
+fn jacobian_at(
+    profile: &TemplateProfile,
+    gx: f64,
+    gy: f64,
+) -> Option<[[f64; 2]; 2]> {
+    const EPS: f64 = 1e-3;
+    let pxp = canvas_point_to_lens(profile, gx + EPS, gy)?;
+    let pxm = canvas_point_to_lens(profile, gx - EPS, gy)?;
+    let pyp = canvas_point_to_lens(profile, gx, gy + EPS)?;
+    let pym = canvas_point_to_lens(profile, gx, gy - EPS)?;
+    let inv = 1.0 / (2.0 * EPS);
+    Some([
+        [(pxp.u - pxm.u) * inv, (pyp.u - pym.u) * inv],
+        [(pxp.v - pxm.v) * inv, (pyp.v - pym.v) * inv],
+    ])
+}
+
+fn sample_ewa(
+    source: &LinearImage,
+    point_u: f64,
+    point_v: f64,
+    jacobian: [[f64; 2]; 2],
+) -> Option<[f32; 3]> {
+    let [[j00, j01], [j10, j11]] = jacobian;
+    let det = j00 * j11 - j01 * j10;
+    if !det.is_finite() || det.abs() < 1e-18 {
+        return None;
+    }
+    let support = EWA_LANCZOS_SHARP_SUPPORT;
+    let extent_x = support * (j00 * j00 + j01 * j01).sqrt();
+    let extent_y = support * (j10 * j10 + j11 * j11).sqrt();
+    let min_x = (point_u - extent_x - 0.5).floor() as i64;
+    let max_x = (point_u + extent_x - 0.5).ceil() as i64;
+    let min_y = (point_v - extent_y - 0.5).floor() as i64;
+    let max_y = (point_v + extent_y - 0.5).ceil() as i64;
+    let x0 = min_x.max(0);
+    let x1 = max_x.min(i64::from(source.width) - 1);
+    let y0 = min_y.max(0);
+    let y1 = max_y.min(i64::from(source.height) - 1);
+    if x0 > x1 || y0 > y1 {
+        return None;
+    }
+    let inverse_det = 1.0 / det;
+    let source_width = source.width as usize;
+    let mut sum = [0.0f64; 3];
+    let mut weight_sum = 0.0f64;
+    for source_y in y0..=y1 {
+        let ey = source_y as f64 + 0.5 - point_v;
+        for source_x in x0..=x1 {
+            let ex = source_x as f64 + 0.5 - point_u;
+            let ux = (j11 * ex - j01 * ey) * inverse_det;
+            let uy = (-j10 * ex + j00 * ey) * inverse_det;
+            let radius = (ux * ux + uy * uy).sqrt();
+            if radius >= support {
+                continue;
+            }
+            let weight = ewa_lanczos_sharp_weight(radius);
+            if weight == 0.0 {
+                continue;
+            }
+            let p = source.pixels[source_y as usize * source_width + source_x as usize];
+            sum[0] += f64::from(p[0]) * weight;
+            sum[1] += f64::from(p[1]) * weight;
+            sum[2] += f64::from(p[2]) * weight;
+            weight_sum += weight;
+        }
+    }
+    if !weight_sum.is_finite() || weight_sum <= 0.0 {
+        return None;
+    }
+    Some([
+        (sum[0] / weight_sum) as f32,
+        (sum[1] / weight_sum) as f32,
+        (sum[2] / weight_sum) as f32,
+    ])
+}
+
+/// Jinc(x) = J1(pi*x)/x with its removable singularity filled in.
+pub fn jinc(x: f64) -> f64 {
+    if x == 0.0 {
+        0.5 * PI
+    } else {
+        bessel_j1(PI * x) / x
+    }
+}
+
+/// Radial EWA LanczosSharp weight for a radius in output-pixel units.
+pub fn ewa_lanczos_sharp_weight(radius: f64) -> f64 {
+    if !radius.is_finite() || radius < 0.0 || radius >= EWA_LANCZOS_SHARP_SUPPORT {
+        return 0.0;
+    }
+    let x = radius / EWA_LANCZOS_SHARP_BLUR;
+    jinc(x) * jinc(x * (JINC_FIRST_ZERO / JINC_THIRD_ZERO))
+}
+
+fn bessel_j1(x: f64) -> f64 {
+    let y = x * 0.5;
+    let y2 = y * y;
+    let mut term = y;
+    let mut sum = y;
+    for k in 1..80 {
+        term *= -y2 / (k as f64 * (k as f64 + 1.0));
+        sum += term;
+        if term.abs() <= 1e-18 * sum.abs().max(1.0) {
+            break;
+        }
+    }
+    sum
 }
 
 fn sample_bilinear(source: &LinearImage, u: f64, v: f64) -> [f32; 3] {
@@ -137,5 +297,31 @@ mod tests {
             render_cpu_bilinear(&profile, &src),
             Err(CoreError::DimensionMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn bessel_j1_matches_known_values() {
+        assert!(bessel_j1(0.0).abs() < 1e-15);
+        assert!((bessel_j1(1.0) - 0.440_050_585_744_933_55).abs() < 1e-12);
+        assert!((bessel_j1(2.0) - 0.576_724_807_756_873_4).abs() < 1e-12);
+    }
+
+    #[test]
+    fn ewa_kernel_endpoints() {
+        let at_zero = ewa_lanczos_sharp_weight(0.0);
+        assert!((at_zero - (0.5 * PI) * (0.5 * PI)).abs() < 1e-12);
+        assert_eq!(ewa_lanczos_sharp_weight(EWA_LANCZOS_SHARP_SUPPORT), 0.0);
+        assert_eq!(ewa_lanczos_sharp_weight(-1.0), 0.0);
+    }
+
+    #[test]
+    fn ewa_render_covers_centre_and_blacks_missing_corners() {
+        let profile = small_profile();
+        let src = constant(64, 48, [0.25, 0.5, 1.0]);
+        let out = render_cpu_ewa(&profile, &src).unwrap();
+        assert_eq!((out.width, out.height), (96, 75));
+        let centre = out.pixels[(75 / 2) as usize * out.width as usize + 48];
+        assert_eq!(centre, [linear_to_srgb8(0.25), linear_to_srgb8(0.5), 255]);
+        assert_eq!(out.pixels[0], [0, 0, 0]);
     }
 }

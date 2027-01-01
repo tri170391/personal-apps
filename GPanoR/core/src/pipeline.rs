@@ -8,7 +8,7 @@ use crate::colour::{linearize_source, srgb_icc_profile};
 use crate::error::{CoreError, Result};
 use crate::jpeg::encode_jpeg_gpano;
 use crate::profile::TemplateProfile;
-use crate::render::render_cpu_bilinear;
+use crate::render::render_cpu_ewa;
 use crate::tiff_source::decode_tiff;
 use crate::xmp::gpano_xmp;
 
@@ -64,7 +64,7 @@ pub fn process_tiff(
         CoreError::InvalidInput("TIFF has no embedded ICC profile; v0 requires one".into())
     })?;
     let linear = linearize_source(decoded.width, decoded.height, &decoded.rgb16, &icc)?;
-    let rendered = render_cpu_bilinear(profile, &linear)?;
+    let rendered = render_cpu_ewa(profile, &linear)?;
     let xmp = gpano_xmp(&profile.gpano_fields());
     let srgb_icc = srgb_icc_profile()?;
     let jpeg = encode_jpeg_gpano(&rendered, &srgb_icc, &xmp, options.quality)?;
@@ -73,7 +73,7 @@ pub fn process_tiff(
         output: output.to_path_buf(),
         width: rendered.width,
         height: rendered.height,
-        backend: "cpu-bilinear",
+        backend: "cpu-ewa",
         bytes: jpeg.len(),
     })
 }
@@ -197,7 +197,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!((report.width, report.height), (96, 75));
-        assert_eq!(report.backend, "cpu-bilinear");
+        assert_eq!(report.backend, "cpu-ewa");
         let bytes = fs::read(&output).unwrap();
         assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
         let xmp_prefix = b"http://ns.adobe.com/xap/1.0/";
