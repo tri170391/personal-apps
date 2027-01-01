@@ -825,57 +825,6 @@ class _EditorScreenState extends State<EditorScreen> {
       child: ListView(
         padding: EdgeInsets.fromLTRB(18, compact ? 14 : 18, 18, compact ? 28 : 24),
         children: [
-          _panelLabel(scheme, textTheme, 'FRAME'),
-          const SizedBox(height: 10),
-          MinimapView(
-            image: _image!,
-            summary: widget.summary,
-            footprint: _footprint,
-            onSeek: _seekMinimap,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Tap or drag the minimap to aim the view. The outline is the current frame footprint; drag the preview to pan and pinch to change focal length.',
-            style: textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-              height: 1.35,
-            ),
-          ),
-          const SizedBox(height: 14),
-          Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
-          const SizedBox(height: 8),
-          _buildFocalSection(context, scheme, textTheme),
-          const SizedBox(height: 10),
-          Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
-          const SizedBox(height: 8),
-          _infoRow(scheme, textTheme, 'Aspect', _state.aspect),
-          _infoRow(scheme, textTheme, 'Projection', _projectionName),
-          _infoRow(
-            scheme,
-            textTheme,
-            'Max-detail output',
-            '${_state.outputW} × ${_state.outputH} px',
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Max detail matches the source pixel density at the centre of this frame; it does not equal the full panorama pixel count. Zoom out to include more source pixels.',
-            style: textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-              height: 1.35,
-            ),
-          ),
-          const SizedBox(height: 6),
-          _buildFineControls(context, scheme, textTheme),
-          const SizedBox(height: 14),
-          OutlinedButton.icon(
-            onPressed: _exporting ? null : _resetView,
-            icon: const Icon(Icons.restart_alt),
-            label: const Text('Reset view'),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size.fromHeight(46),
-            ),
-          ),
-          const SizedBox(height: 10),
           FilledButton.icon(
             onPressed: (_state.canExport && !_exporting) ? _openExportSheet : null,
             icon: _exporting
@@ -897,6 +846,52 @@ class _EditorScreenState extends State<EditorScreen> {
               style: textTheme.bodySmall?.copyWith(color: scheme.error),
             ),
           ],
+          const SizedBox(height: 14),
+          Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
+          const SizedBox(height: 8),
+          _buildFocalSection(context, scheme, textTheme),
+          const SizedBox(height: 10),
+          Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
+          const SizedBox(height: 8),
+          _buildFineControls(context, scheme, textTheme),
+          const SizedBox(height: 14),
+          Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
+          const SizedBox(height: 8),
+          _panelLabel(scheme, textTheme, 'FRAME'),
+          const SizedBox(height: 10),
+          MinimapView(
+            image: _image!,
+            summary: widget.summary,
+            footprint: _footprint,
+            onSeek: _seekMinimap,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Tap or drag the minimap to aim the view. The outline is the current frame footprint; drag the preview to pan and pinch to change focal length.',
+            style: textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
+          const SizedBox(height: 8),
+          _infoRow(scheme, textTheme, 'Aspect', _state.aspect),
+          _infoRow(scheme, textTheme, 'Projection', _projectionName),
+          _infoRow(
+            scheme,
+            textTheme,
+            'Max-detail output',
+            '${_state.outputW} × ${_state.outputH} px',
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Max detail matches the source pixel density at the centre of this frame; it does not equal the full panorama pixel count. Zoom out to include more source pixels.',
+            style: textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.35,
+            ),
+          ),
           const SizedBox(height: 14),
           Text(
             _isCylindrical
