@@ -5,15 +5,15 @@
 //! scheduler, with the parallel CPU backend as fallback.  Presentation is
 //! deliberately left to the caller.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
+use crate::auto_render::{render_auto, AutoRenderError};
 use crate::gpu::GpuAdapterInfo;
 use crate::gpano::PanoGeometry;
 use crate::imageio::ImageError;
 use crate::prepared::PreparedSource;
-use crate::prepared_export::{create_cpu_backend, ExportTileJob, OUTPUT_TILE_EDGE};
-use crate::prepared_gpu::{create_gpu_backend, GpuBackendDiagnostics, SharedGpuBackendDiagnostics};
+use crate::prepared_export::{ExportTileJob, OUTPUT_TILE_EDGE};
 use crate::render::{render_tiles, TileBackend};
 use crate::resample::ResampleError;
 use crate::view::{OutputPlan, Projection, View};
@@ -118,78 +118,28 @@ impl PreviewSource {
             }
         }
         let mut rgb = vec![0u8; width * height * 3];
-        let diagnostics: SharedGpuBackendDiagnostics =
-            Arc::new(Mutex::new(GpuBackendDiagnostics::default()));
-        let mut fallback_reason = None;
-        let mut used_gpu = false;
-        let mut rendered = false;
-        let gpu = create_gpu_backend(
+        let outcome = render_auto(
             &self.geometry,
             view,
             plan,
             Arc::clone(&self.source),
             cancelled,
-            Some(Arc::clone(&diagnostics)),
-        );
-        match gpu {
-            Ok(backend) => match render_preview_jobs(
-                backend.as_ref(),
-                &jobs,
-                &mut rgb,
-                width,
-                cancelled,
-            ) {
-                Ok(()) => {
-                    rendered = true;
-                    used_gpu = true;
-                }
-                Err(error) => {
-                    if cancelled() {
-                        return Err(ImageError::Cancelled);
-                    }
-                    fallback_reason = Some(error);
-                }
+            &mut |backend| {
+                render_preview_jobs(backend.as_ref(), &jobs, &mut rgb, width, cancelled)
             },
-            Err(error) => {
-                fallback_reason = Some(error);
+        );
+        let (_, report) = match outcome {
+            Ok(outcome) => outcome,
+            Err(AutoRenderError::Cancelled) => return Err(ImageError::Cancelled),
+            Err(AutoRenderError::Failed {
+                gpu_reason,
+                cpu_reason,
+            }) => {
+                return Err(ImageError::Scratch(format!(
+                    "preview GPU unavailable ({gpu_reason}); CPU fallback failed ({cpu_reason})"
+                )));
             }
-        }
-        if !rendered {
-            let backend = create_cpu_backend(
-                &self.geometry,
-                view,
-                plan,
-                Arc::clone(&self.source),
-            );
-            let cpu = render_preview_jobs(
-                backend.as_ref(),
-                &jobs,
-                &mut rgb,
-                width,
-                cancelled,
-            );
-            match cpu {
-                Ok(()) => rendered = true,
-                Err(error) => {
-                    if cancelled() {
-                        return Err(ImageError::Cancelled);
-                    }
-                    let gpu_reason = fallback_reason
-                        .clone()
-                        .unwrap_or_else(|| "GPU backend unavailable".into());
-                    return Err(ImageError::Scratch(format!(
-                        "preview GPU unavailable ({gpu_reason}); CPU fallback failed ({error})"
-                    )));
-                }
-            }
-        }
-        if !rendered {
-            return Err(ImageError::Scratch("preview render failed".into()));
-        }
-        let gpu = diagnostics
-            .lock()
-            .ok()
-            .and_then(|diagnostics| diagnostics.adapter.clone());
+        };
         let mut rgba = Vec::with_capacity(width * height * 4);
         for pixel in rgb.chunks_exact(3) {
             rgba.extend_from_slice(pixel);
@@ -199,9 +149,9 @@ impl PreviewSource {
             width: plan.width,
             height: plan.height,
             rgba,
-            used_gpu,
-            gpu,
-            fallback_reason,
+            used_gpu: report.used_gpu,
+            gpu: report.gpu,
+            fallback_reason: report.fallback_reason,
             elapsed_ms: started.elapsed().as_millis().min(u32::MAX as u128) as u32,
             source_width: self.geometry.source_w,
             source_height: self.geometry.source_h,

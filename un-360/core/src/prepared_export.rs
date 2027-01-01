@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use crate::auto_render::{render_auto, AutoRenderError};
 use crate::gpano::PanoGeometry;
 use crate::imageio::{
     finish_jpeg_encoder_v1, linear_to_srgb8, start_jpeg_encoder_v1, validate_output_dimensions,
@@ -307,40 +308,27 @@ pub fn export_jpeg_prepared_auto(
         return Err(ImageError::Cancelled);
     }
     progress(0.25);
-    match crate::prepared_gpu::create_gpu_backend(
+    let outcome = render_auto(
         geometry,
         view,
         plan,
-        Arc::clone(&prepared),
+        prepared,
         cancelled,
-        None,
-    ) {
-        Ok(backend) => match render_prepared_output(
-            plan,
-            backend,
-            scratch_dir,
-            source_jpeg,
-            progress,
-            cancelled,
-        ) {
-            Ok(encoded) => return Ok(encoded),
-            Err(error) if cancelled() => return Err(error),
-            Err(_) => {
-                // A missing adapter, a failed pipeline, or a rejected GPU
-                // job falls through to the CPU prepared-source scheduler.
-                progress(0.25);
-            }
+        &mut |backend| {
+            render_prepared_output(plan, backend, scratch_dir, source_jpeg, progress, cancelled)
+                .map_err(|error| error.to_string())
         },
-        Err(_) => {}
+    );
+    match outcome {
+        Ok((encoded, _report)) => Ok(encoded),
+        Err(AutoRenderError::Cancelled) => Err(ImageError::Cancelled),
+        Err(AutoRenderError::Failed {
+            gpu_reason,
+            cpu_reason,
+        }) => Err(ImageError::Scratch(format!(
+            "export GPU unavailable ({gpu_reason}); CPU fallback failed ({cpu_reason})"
+        ))),
     }
-    let backend = Box::new(PreparedExportBackend {
-        geometry: Arc::new(geometry.clone()),
-        view: Arc::new(view.clone()),
-        plan,
-        source: Arc::clone(&prepared),
-        workers: worker_count(),
-    });
-    render_prepared_output(plan, backend, scratch_dir, source_jpeg, progress, cancelled)
 }
 
 #[cfg(test)]
