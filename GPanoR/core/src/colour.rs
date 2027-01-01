@@ -121,7 +121,8 @@ mod tests {
     fn identity_srgb_profile_linearizes_known_values() {
         let icc = srgb_icc_profile().unwrap();
         let image = linearize_source(1, 1, &[0, 32768, 65535], &icc).unwrap();
-        assert!(image.pixels[0][0] < 1e-6);
+        // LittleCMS black-point compensation can leave one 16-bit LSB.
+        assert!(image.pixels[0][0] < 5e-6);
         assert!((image.pixels[0][1] - 0.215_86).abs() < 0.01);
         assert!((image.pixels[0][2] - 1.0).abs() < 1e-5);
     }

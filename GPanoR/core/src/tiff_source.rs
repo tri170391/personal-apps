@@ -144,10 +144,11 @@ mod tests {
         let src = sample(3, 2);
         let (w, h, out) = apply_orientation(3, 2, &src, 8).unwrap();
         assert_eq!((w, h), (2, 3));
-        // dest(0,0) = source(W-1, 0) = source(2,0); dest(0,2) = source(0,1).
+        // dest(0,0) = source(W-1, 0) = source(2,0); dest(0,2) = source(0,0).
         let px = |x: usize, y: usize| out[(y * 2 + x) * 3];
         assert_eq!(px(0, 0), 2);
-        assert_eq!(px(0, 2), 3);
+        assert_eq!(px(0, 2), 0);
+        assert_eq!(px(1, 2), 3);
     }
 
     #[test]
