@@ -314,13 +314,17 @@ mod tests {
                 projection: FisheyeProjection::Equidistant,
             },
             output: OutputPano {
-                canvas_width: 128,
-                canvas_height: 75,
+                // Keep output pixels-per-radian close to the source focal length,
+                // as in the fixed full-size profile, so the EWA footprint has the
+                // same source-pixel scale and the test is not an artificial 1.5x
+                // upsampling stress case.
+                canvas_width: 82,
+                canvas_height: 56,
                 hfov_deg: 215.0,
-                crop_left: 16,
-                crop_right: 112,
+                crop_left: 8,
+                crop_right: 74,
                 crop_top: 0,
-                crop_bottom: 75,
+                crop_bottom: 56,
             },
         }
     }
