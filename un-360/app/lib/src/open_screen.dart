@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -590,6 +591,13 @@ class _OpenScreenState extends State<OpenScreen> {
         return;
       }
       await _acceptPickedFile(picked.path, picked.name);
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _galleryPicking = false;
+        _probing = false;
+        _probeError = error.message ?? 'Could not read the selected photo.';
+      });
     } catch (error) {
       if (!mounted) return;
       setState(() {

@@ -78,29 +78,36 @@ import UniformTypeIdentifiers
       return
     }
     provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, error in
-      DispatchQueue.main.async {
-        guard let url else {
+      // The provider URL is only valid during this callback. Copy the original
+      // representation before hopping to the main queue for the Flutter result.
+      guard let url else {
+        DispatchQueue.main.async {
           result(FlutterError(
             code: "gallery_read_failed",
             message: error?.localizedDescription ?? "Could not read the selected photo.",
             details: nil
           ))
-          return
         }
-        do {
-          let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("un360-gallery", isDirectory: true)
-          if FileManager.default.fileExists(atPath: directory.path) {
-            try? FileManager.default.removeItem(at: directory)
-          }
-          try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-          let originalName = url.lastPathComponent.isEmpty || url.lastPathComponent == "." || url.lastPathComponent == ".."
-            ? "gallery.jpg"
-            : url.lastPathComponent
-          let destination = directory.appendingPathComponent("\(UUID().uuidString)-\(originalName)")
-          try FileManager.default.copyItem(at: url, to: destination)
+        return
+      }
+      do {
+        let directory = FileManager.default.temporaryDirectory
+          .appendingPathComponent("un360-gallery", isDirectory: true)
+        if FileManager.default.fileExists(atPath: directory.path) {
+          try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let lastComponent = url.lastPathComponent
+        let originalName = lastComponent.isEmpty || lastComponent == "." || lastComponent == ".."
+          ? "gallery.jpg"
+          : lastComponent
+        let destination = directory.appendingPathComponent("\(UUID().uuidString)-\(originalName)")
+        try FileManager.default.copyItem(at: url, to: destination)
+        DispatchQueue.main.async {
           result(["path": destination.path, "name": originalName])
-        } catch {
+        }
+      } catch {
+        DispatchQueue.main.async {
           result(FlutterError(
             code: "gallery_copy_failed",
             message: error.localizedDescription,
