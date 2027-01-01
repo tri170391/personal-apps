@@ -1,10 +1,12 @@
 use std::process::ExitCode;
+use std::path::Path;
 
 use gpanor_core::{
-    canvas_point_to_lens, final_pixel_to_lens, lens_in_source, TemplateProfile,
+    canvas_point_to_lens, final_pixel_to_lens, lens_in_source, process_tiff, ProcessOptions,
+    TemplateProfile,
 };
 
-const USAGE: &str = "GPanoR core CLI\n\nUSAGE:\n  gpanor profile\n  gpanor map-crop <x> <y>       Map a final cropped-output pixel centre to the source\n  gpanor map-canvas <x> <y>     Map a continuous PTO pano-canvas coordinate to the source\n";
+const USAGE: &str = "GPanoR core CLI\n\nUSAGE:\n  gpanor profile\n  gpanor map-crop <x> <y>       Map a final cropped-output pixel centre to the source\n  gpanor map-canvas <x> <y>     Map a continuous PTO pano-canvas coordinate to the source\n  gpanor run <input.tif> <output.jpg> [--overwrite]\n";
 
 fn main() -> ExitCode {
     match run() {
@@ -48,6 +50,10 @@ fn run() -> Result<(), String> {
                 None => Err("point has no source mapping".to_string()),
             }
         }
+        [cmd, input, output] if cmd == "run" => run_file(input, output, false),
+        [cmd, input, output, flag] if cmd == "run" && flag == "--overwrite" => {
+            run_file(input, output, true)
+        }
         [cmd] if cmd == "--help" || cmd == "-h" || cmd == "help" => {
             print!("{USAGE}");
             Ok(())
@@ -81,4 +87,27 @@ fn print_profile(profile: &TemplateProfile) {
     println!("gpano.cropped_area_image_height_pixels={}", g.cropped_area_image_height_pixels);
     println!("gpano.cropped_area_left_pixels={}", g.cropped_area_left_pixels);
     println!("gpano.cropped_area_top_pixels={}", g.cropped_area_top_pixels);
+}
+
+fn run_file(input: &str, output: &str, overwrite: bool) -> Result<(), String> {
+    let profile = TemplateProfile::template_v0();
+    let report = process_tiff(
+        Path::new(input),
+        Path::new(output),
+        &profile,
+        ProcessOptions {
+            overwrite,
+            ..ProcessOptions::default()
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    println!(
+        "output={} width={} height={} backend={} bytes={}",
+        report.output.display(),
+        report.width,
+        report.height,
+        report.backend,
+        report.bytes
+    );
+    Ok(())
 }

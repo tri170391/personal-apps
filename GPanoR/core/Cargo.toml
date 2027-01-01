@@ -4,10 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "GPanoR portable remap core: template profile and equidistant fisheye geometry"
+description = "GPanoR portable remap core: template profile, geometry and CPU/GPU image pipeline"
 
 [lib]
 name = "gpanor_core"
 path = "src/lib.rs"
 
 [dependencies]
+tiff = "0.11.3"
+mozjpeg = { version = "0.10.13", default-features = false }
+lcms2 = { version = "6.3.0", default-features = false, features = ["static"] }
+thiserror = "2"
