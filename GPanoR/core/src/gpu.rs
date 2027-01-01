@@ -366,8 +366,10 @@ mod tests {
         let mut interior_pixels = 0u32;
         let mut interior_max = 0u32;
         let mut interior_sum = 0u64;
+        let mut interior_worst: Option<(u32, u32, u8, u8)> = None;
         let mut near_pixels = 0u32;
         let mut near_max = 0u32;
+        let mut near_worst: Option<(u32, u32, u8, u8)> = None;
         let mut outside_pixels = 0u32;
         let mut outside_differences = 0u32;
         for (pixel, (left, right)) in cpu.pixels.iter().zip(gpu.pixels.iter()).enumerate() {
@@ -394,8 +396,14 @@ mod tests {
                 if interior {
                     interior_max = interior_max.max(difference);
                     interior_sum += u64::from(difference);
+                    if difference == interior_max {
+                        interior_worst = Some((x, y, left[channel], right[channel]));
+                    }
                 } else if inside {
                     near_max = near_max.max(difference);
+                    if difference == near_max {
+                        near_worst = Some((x, y, left[channel], right[channel]));
+                    }
                 } else if difference > 0 {
                     outside_differences += 1;
                 }
@@ -415,7 +423,7 @@ mod tests {
         let mean = sum_difference as f64 / (cpu.pixels.len() as f64 * 3.0);
         let interior_mean = interior_sum as f64 / (interior_pixels as f64 * 3.0).max(1.0);
         eprintln!(
-            "GPU/CPU parity: max={max_difference} mean={mean:.6} >8={large_differences} >=128={extreme_differences} interior_px={interior_pixels} interior_max={interior_max} interior_mean={interior_mean:.6} near_px={near_pixels} near_max={near_max} outside_px={outside_pixels} outside_diffs={outside_differences} examples={examples:?}"
+            "GPU/CPU parity: max={max_difference} mean={mean:.6} >8={large_differences} >=128={extreme_differences} interior_px={interior_pixels} interior_max={interior_max} interior_worst={interior_worst:?} interior_mean={interior_mean:.6} near_px={near_pixels} near_max={near_max} near_worst={near_worst:?} outside_px={outside_pixels} outside_diffs={outside_differences} examples={examples:?}"
         );
         assert!(max_difference <= 8, "GPU/CPU max difference {max_difference}");
         assert!(mean <= 0.5, "GPU/CPU mean difference {mean}");
