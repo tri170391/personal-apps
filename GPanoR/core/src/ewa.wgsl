@@ -12,6 +12,10 @@ struct Params {
     c: vec4<f32>,
     // EWA support, EWA blur (reserved), unused, unused
     d: vec4<f32>,
+    // source window origin x, origin y, width, height
+    e: vec4<f32>,
+    // output tile origin x, origin y, unused, unused
+    f: vec4<f32>,
 }
 
 @group(0) @binding(0) var<storage, read> source_pixels: array<f32>;
@@ -53,7 +57,7 @@ fn lens_at(gx: f32, gy: f32) -> vec2<f32> {
 }
 
 fn source_at(x: u32, y: u32) -> vec3<f32> {
-    let index = (y * u32(params.a.x) + x) * 3u;
+    let index = (y * u32(params.e.z) + x) * 3u;
     return vec3<f32>(
         source_pixels[index],
         source_pixels[index + 1u],
@@ -62,14 +66,14 @@ fn source_at(x: u32, y: u32) -> vec3<f32> {
 }
 
 fn sample_bilinear(center: vec2<f32>) -> vec3<f32> {
-    let x = center.x - 0.5;
-    let y = center.y - 0.5;
+    let x = center.x - 0.5 - params.e.x;
+    let y = center.y - 0.5 - params.e.y;
     let x0 = floor(x);
     let y0 = floor(y);
     let fx = x - x0;
     let fy = y - y0;
-    let max_x = u32(max(params.a.x - 1.0, 0.0));
-    let max_y = u32(max(params.a.y - 1.0, 0.0));
+    let max_x = u32(max(params.e.z - 1.0, 0.0));
+    let max_y = u32(max(params.e.w - 1.0, 0.0));
     let ix0 = u32(clamp(x0, 0.0, f32(max_x)));
     let iy0 = u32(clamp(y0, 0.0, f32(max_y)));
     let ix1 = u32(clamp(x0 + 1.0, 0.0, f32(max_x)));
@@ -112,10 +116,10 @@ fn sample_ewa(center: vec2<f32>, j: vec4<f32>) -> vec3<f32> {
     let max_x = i32(ceil(center.x + extent_x - 0.5));
     let min_y = i32(floor(center.y - extent_y - 0.5));
     let max_y = i32(ceil(center.y + extent_y - 0.5));
-    let x0 = max(min_x, 0);
-    let y0 = max(min_y, 0);
-    let x1 = min(max_x, i32(params.a.x) - 1);
-    let y1 = min(max_y, i32(params.a.y) - 1);
+    let x0 = max(max(min_x, 0), i32(params.e.x));
+    let y0 = max(max(min_y, 0), i32(params.e.y));
+    let x1 = min(min(max_x, i32(params.a.x) - 1), i32(params.e.x + params.e.z) - 1);
+    let y1 = min(min(max_y, i32(params.a.y) - 1), i32(params.e.y + params.e.w) - 1);
     if (x0 > x1 || y0 > y1) {
         return vec3<f32>(0.0);
     }
@@ -136,7 +140,7 @@ fn sample_ewa(center: vec2<f32>, j: vec4<f32>) -> vec3<f32> {
             if (weight == 0.0) {
                 continue;
             }
-            sum += source_at(u32(sx), u32(sy)) * weight;
+            sum += source_at(u32(sx) - u32(params.e.x), u32(sy) - u32(params.e.y)) * weight;
             weight_sum += weight;
         }
     }
@@ -166,8 +170,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= out_w || id.y >= out_h) {
         return;
     }
-    let gx = params.b.w + f32(id.x) + 0.5;
-    let gy = params.c.x + f32(id.y) + 0.5;
+    let gx = params.b.w + params.f.x + f32(id.x) + 0.5;
+    let gy = params.c.x + params.f.y + f32(id.y) + 0.5;
     let center = lens_at(gx, gy);
     var color = vec3<f32>(0.0);
     if (center.x >= 0.0 && center.y >= 0.0 && center.x < params.a.x && center.y < params.a.y) {
@@ -185,8 +189,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         );
         color = sample_ewa(center, j);
     }
-    let red = srgb8(color.x, id.x, id.y);
-    let green = srgb8(color.y, id.x, id.y);
-    let blue = srgb8(color.z, id.x, id.y);
+    let global_x = u32(params.f.x) + id.x;
+    let global_y = u32(params.f.y) + id.y;
+    let red = srgb8(color.x, global_x, global_y);
+    let green = srgb8(color.y, global_x, global_y);
+    let blue = srgb8(color.z, global_x, global_y);
     output_pixels[id.y * out_w + id.x] = red | (green << 8u) | (blue << 16u) | (255u << 24u);
 }

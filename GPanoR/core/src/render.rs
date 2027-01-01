@@ -129,7 +129,7 @@ pub fn render_cpu_ewa_with_cancel(
     })
 }
 
-fn jacobian_at(
+pub(crate) fn jacobian_at(
     profile: &TemplateProfile,
     gx: f64,
     gy: f64,

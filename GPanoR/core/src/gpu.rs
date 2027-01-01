@@ -8,8 +8,11 @@ use std::sync::mpsc;
 use wgpu::util::DeviceExt;
 
 use crate::colour::LinearImage;
+use crate::geometry::canvas_point_to_lens;
 use crate::profile::TemplateProfile;
-use crate::render::{ewa_lanczos_sharp_weight, Rgb8Image, EWA_LANCZOS_SHARP_SUPPORT};
+use crate::render::{
+    ewa_lanczos_sharp_weight, jacobian_at, Rgb8Image, EWA_LANCZOS_SHARP_SUPPORT,
+};
 
 pub const GPU_BACKEND_NAME: &str = "gpu-wgpu";
 const EWA_LUT_SIZE: usize = 4096;
@@ -40,7 +43,7 @@ pub fn render_gpu_ewa(
     profile: &TemplateProfile,
     source: &LinearImage,
 ) -> std::result::Result<Rgb8Image, GpuError> {
-    render_gpu_ewa_with_options(profile, source, false, false)
+    render_gpu_ewa_with_options(profile, source, false, false, GPU_TILE_SIZE)
 }
 
 #[cfg(test)]
@@ -48,7 +51,7 @@ pub(crate) fn render_gpu_ewa_for_test(
     profile: &TemplateProfile,
     source: &LinearImage,
 ) -> std::result::Result<Rgb8Image, GpuError> {
-    render_gpu_ewa_with_options(profile, source, true, true)
+    render_gpu_ewa_with_options(profile, source, true, true, GPU_TEST_TILE_SIZE)
 }
 
 fn render_gpu_ewa_with_options(
@@ -56,6 +59,7 @@ fn render_gpu_ewa_with_options(
     source: &LinearImage,
     allow_software: bool,
     force_fallback_adapter: bool,
+    tile_size: u32,
 ) -> std::result::Result<Rgb8Image, GpuError> {
     if source.width != profile.source.width || source.height != profile.source.height {
         return Err(GpuError::Failed(format!(
@@ -65,14 +69,23 @@ fn render_gpu_ewa_with_options(
     }
     let out_w = profile.cropped_width();
     let out_h = profile.cropped_height();
-    let source_width = profile.source.width as f32;
-    let source_height = profile.source.height as f32;
-    let output_width = out_w as f32;
-    let output_height = out_h as f32;
-    let source_bytes = source.pixels.len() as u64 * 12;
-    let output_bytes = u64::from(out_w) * u64::from(out_h) * 4;
+    let tiles = plan_tiles(profile, tile_size);
+    let max_source_bytes = tiles
+        .iter()
+        .map(|tile| {
+            u64::from(tile.source_w) * u64::from(tile.source_h) * 12
+        })
+        .max()
+        .unwrap_or(0);
+    let max_output_bytes = tiles
+        .iter()
+        .map(|tile| u64::from(tile.width) * u64::from(tile.height) * 4)
+        .max()
+        .unwrap_or(0);
+    let max_tile_w = tiles.iter().map(|tile| tile.width).max().unwrap_or(0);
+    let max_tile_h = tiles.iter().map(|tile| tile.height).max().unwrap_or(0);
     let lut_bytes = EWA_LUT_SIZE as u64 * 4;
-    let params_bytes = 64u64;
+    let params_bytes = 96u64;
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -90,25 +103,23 @@ fn render_gpu_ewa_with_options(
         )));
     }
     let limits = adapter.limits();
-    if source_bytes > limits.max_buffer_size
-        || source_bytes > limits.max_storage_buffer_binding_size
-        || output_bytes > limits.max_buffer_size
-        || output_bytes > limits.max_storage_buffer_binding_size
+    if max_source_bytes > limits.max_buffer_size
+        || max_source_bytes > limits.max_storage_buffer_binding_size
+        || max_output_bytes > limits.max_buffer_size
+        || max_output_bytes > limits.max_storage_buffer_binding_size
         || lut_bytes > limits.max_buffer_size
         || params_bytes > limits.max_buffer_size
     {
         return Err(GpuError::Unavailable(format!(
-            "GPU buffers exceed device limits (source {source_bytes} bytes, output {output_bytes} bytes; max buffer {} bytes, max storage binding {} bytes)",
+            "GPU tile buffers exceed device limits (source window {max_source_bytes} bytes, output tile {max_output_bytes} bytes; max buffer {} bytes, max storage binding {} bytes)",
             limits.max_buffer_size, limits.max_storage_buffer_binding_size
         )));
     }
-    let workgroups_x = out_w.div_ceil(8);
-    let workgroups_y = out_h.div_ceil(8);
-    if workgroups_x > limits.max_compute_workgroups_per_dimension
-        || workgroups_y > limits.max_compute_workgroups_per_dimension
+    if max_tile_w.div_ceil(8) > limits.max_compute_workgroups_per_dimension
+        || max_tile_h.div_ceil(8) > limits.max_compute_workgroups_per_dimension
     {
         return Err(GpuError::Unavailable(
-            "output dispatch exceeds max_compute_workgroups_per_dimension".into(),
+            "output tile dispatch exceeds max_compute_workgroups_per_dimension".into(),
         ));
     }
 
@@ -131,33 +142,16 @@ fn render_gpu_ewa_with_options(
             ewa_lanczos_sharp_weight(radius) as f32
         })
         .collect();
-    let params: [[f32; 4]; 4] = [
-        [source_width, source_height, output_width, output_height],
-        [
-            profile.output.canvas_width as f32,
-            profile.output.canvas_height as f32,
-            profile.output_scale_px_per_rad() as f32,
-            profile.output.crop_left as f32,
-        ],
-        [
-            profile.output.crop_top as f32,
-            profile.source.center_x as f32,
-            profile.source.center_y as f32,
-            profile.source_focal_px() as f32,
-        ],
-        [
-            EWA_LANCZOS_SHARP_SUPPORT as f32,
-            crate::render::EWA_LANCZOS_SHARP_BLUR as f32,
-            0.0,
-            0.0,
-        ],
-    ];
+    let lut_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("GPanoR EWA weight LUT"),
+        contents: bytemuck::cast_slice(&lut),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    });
 
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("GPanoR EWA compute shader"),
         source: wgpu::ShaderSource::Wgsl(EWA_SHADER.into()),
     });
-
     let storage = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,
@@ -200,99 +194,260 @@ fn render_gpu_ewa_with_options(
         cache: None,
     });
 
-    let source_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("GPanoR linear source"),
-        contents: bytemuck::cast_slice(&source.pixels),
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-    });
-    let output_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("GPanoR sRGB output"),
-        size: output_bytes,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
-    });
-    let lut_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("GPanoR EWA weight LUT"),
-        contents: bytemuck::cast_slice(&lut),
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-    });
-    let params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("GPanoR render parameters"),
-        contents: bytemuck::cast_slice(&params),
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-    });
-    let staging_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("GPanoR output readback"),
-        size: output_bytes,
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("GPanoR EWA bind group"),
-        layout: &bind_group_layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: source_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: output_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: params_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: lut_buffer.as_entire_binding(),
-            },
-        ],
-    });
-
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("GPanoR EWA encoder"),
-    });
-    {
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("GPanoR EWA pass"),
-            timestamp_writes: None,
+    let source_width = profile.source.width as f32;
+    let source_height = profile.source.height as f32;
+    let source_width_usize = profile.source.width as usize;
+    let mut pixels = vec![[0u8; 3]; out_w as usize * out_h as usize];
+    for tile in &tiles {
+        if tile.source_w == 0 || tile.source_h == 0 {
+            continue;
+        }
+        let mut window = Vec::with_capacity(tile.source_w as usize * tile.source_h as usize * 3);
+        for y in tile.source_y..tile.source_y + tile.source_h {
+            for x in tile.source_x..tile.source_x + tile.source_w {
+                let index = y as usize * source_width_usize + x as usize;
+                window.extend_from_slice(&source.pixels[index]);
+            }
+        }
+        let tile_output_bytes = u64::from(tile.width) * u64::from(tile.height) * 4;
+        let params: [[f32; 4]; 6] = [
+            [
+                source_width,
+                source_height,
+                tile.width as f32,
+                tile.height as f32,
+            ],
+            [
+                profile.output.canvas_width as f32,
+                profile.output.canvas_height as f32,
+                profile.output_scale_px_per_rad() as f32,
+                profile.output.crop_left as f32,
+            ],
+            [
+                profile.output.crop_top as f32,
+                profile.source.center_x as f32,
+                profile.source.center_y as f32,
+                profile.source_focal_px() as f32,
+            ],
+            [
+                EWA_LANCZOS_SHARP_SUPPORT as f32,
+                crate::render::EWA_LANCZOS_SHARP_BLUR as f32,
+                0.0,
+                0.0,
+            ],
+            [
+                tile.source_x as f32,
+                tile.source_y as f32,
+                tile.source_w as f32,
+                tile.source_h as f32,
+            ],
+            [tile.x as f32, tile.y as f32, 0.0, 0.0],
+        ];
+        let source_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("GPanoR source window"),
+            contents: bytemuck::cast_slice(&window),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
-        pass.set_pipeline(&pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
-        pass.dispatch_workgroups(workgroups_x, workgroups_y, 1);
-    }
-    encoder.copy_buffer_to_buffer(&output_buffer, 0, &staging_buffer, 0, output_bytes);
-    queue.submit(Some(encoder.finish()));
+        let output_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("GPanoR sRGB tile output"),
+            size: tile_output_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("GPanoR tile parameters"),
+            contents: bytemuck::cast_slice(&params),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let staging_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("GPanoR tile readback"),
+            size: tile_output_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("GPanoR EWA tile bind group"),
+            layout: &bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: source_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: output_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: params_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: lut_buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("GPanoR EWA tile encoder"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("GPanoR EWA tile pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(tile.width.div_ceil(8), tile.height.div_ceil(8), 1);
+        }
+        encoder.copy_buffer_to_buffer(&output_buffer, 0, &staging_buffer, 0, tile_output_bytes);
+        queue.submit(Some(encoder.finish()));
 
-    let slice = staging_buffer.slice(..);
-    let (sender, receiver) = mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        let _ = sender.send(result);
-    });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|error| GpuError::Failed(format!("GPU wait failed: {error}")))?;
-    receiver
-        .recv()
-        .map_err(|_| GpuError::Failed("GPU map callback was not invoked".into()))?
-        .map_err(|error| GpuError::Failed(format!("GPU output map failed: {error}")))?;
-    let view = slice
-        .get_mapped_range()
-        .map_err(|error| GpuError::Failed(format!("GPU mapped view failed: {error}")))?;
-    let pixel_count = (out_w as usize) * (out_h as usize);
-    let mut pixels = Vec::with_capacity(pixel_count);
-    for chunk in view.chunks_exact(4) {
-        let bytes: [u8; 4] = chunk.try_into().expect("chunks_exact(4) gives 4 bytes");
-        pixels.push([bytes[0], bytes[1], bytes[2]]);
+        let slice = staging_buffer.slice(..);
+        let (sender, receiver) = mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| GpuError::Failed(format!("GPU wait failed: {error}")))?;
+        receiver
+            .recv()
+            .map_err(|_| GpuError::Failed("GPU map callback was not invoked".into()))?
+            .map_err(|error| GpuError::Failed(format!("GPU tile map failed: {error}")))?;
+        let view = slice
+            .get_mapped_range()
+            .map_err(|error| GpuError::Failed(format!("GPU mapped view failed: {error}")))?;
+        for (local, chunk) in view.chunks_exact(4).enumerate() {
+            let local_x = local as u32 % tile.width;
+            let local_y = local as u32 / tile.width;
+            let destination =
+                (tile.y + local_y) as usize * out_w as usize + (tile.x + local_x) as usize;
+            pixels[destination] = [chunk[0], chunk[1], chunk[2]];
+        }
+        drop(view);
+        staging_buffer.unmap();
     }
-    drop(view);
-    staging_buffer.unmap();
     Ok(Rgb8Image {
         width: out_w,
         height: out_h,
         pixels,
     })
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TilePlan {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    source_x: u32,
+    source_y: u32,
+    source_w: u32,
+    source_h: u32,
+}
+
+const GPU_TILE_SIZE: u32 = 1024;
+const GPU_TEST_TILE_SIZE: u32 = 32;
+
+fn include_tap_range(
+    center_u: f64,
+    center_v: f64,
+    extent_u: f64,
+    extent_v: f64,
+    source_w: i64,
+    source_h: i64,
+    min_x: &mut i64,
+    max_x: &mut i64,
+    min_y: &mut i64,
+    max_y: &mut i64,
+) {
+    let x0 = ((center_u - extent_u - 0.5).floor() as i64).max(0);
+    let x1 = ((center_u + extent_u - 0.5).ceil() as i64).min(source_w - 1);
+    let y0 = ((center_v - extent_v - 0.5).floor() as i64).max(0);
+    let y1 = ((center_v + extent_v - 0.5).ceil() as i64).min(source_h - 1);
+    if x0 <= x1 && y0 <= y1 {
+        *min_x = (*min_x).min(x0);
+        *max_x = (*max_x).max(x1);
+        *min_y = (*min_y).min(y0);
+        *max_y = (*max_y).max(y1);
+    }
+}
+
+fn plan_tiles(profile: &TemplateProfile, tile_size: u32) -> Vec<TilePlan> {
+    let out_w = profile.cropped_width();
+    let out_h = profile.cropped_height();
+    let source_w = i64::from(profile.source.width);
+    let source_h = i64::from(profile.source.height);
+    let tile_size = tile_size.max(1);
+    let mut tiles = Vec::new();
+    let mut y = 0;
+    while y < out_h {
+        let height = tile_size.min(out_h - y);
+        let mut x = 0;
+        while x < out_w {
+            let width = tile_size.min(out_w - x);
+            let mut min_x = i64::MAX;
+            let mut max_x = i64::MIN;
+            let mut min_y = i64::MAX;
+            let mut max_y = i64::MIN;
+            for output_y in y..y + height {
+                for output_x in x..x + width {
+                    let gx = f64::from(profile.output.crop_left) + f64::from(output_x) + 0.5;
+                    let gy = f64::from(profile.output.crop_top) + f64::from(output_y) + 0.5;
+                    let Some(center) = canvas_point_to_lens(profile, gx, gy) else {
+                        continue;
+                    };
+                    // The shader falls back to bilinear if the EWA matrix is degenerate.
+                    include_tap_range(
+                        center.u, center.v, 0.5, 0.5, source_w, source_h,
+                        &mut min_x, &mut max_x, &mut min_y, &mut max_y,
+                    );
+                    if let Some(j) = jacobian_at(profile, gx, gy) {
+                        let extent_u =
+                            EWA_LANCZOS_SHARP_SUPPORT * (j[0][0] * j[0][0] + j[0][1] * j[0][1]).sqrt();
+                        let extent_v =
+                            EWA_LANCZOS_SHARP_SUPPORT * (j[1][0] * j[1][0] + j[1][1] * j[1][1]).sqrt();
+                        include_tap_range(
+                            center.u, center.v, extent_u, extent_v, source_w, source_h,
+                            &mut min_x, &mut max_x, &mut min_y, &mut max_y,
+                        );
+                    }
+                }
+            }
+            let (source_x, source_y, source_w, source_h) = if min_x <= max_x && min_y <= max_y {
+                const MARGIN: i64 = 2;
+                let x0 = (min_x - MARGIN).max(0);
+                let x1 = (max_x + MARGIN).min(source_w - 1);
+                let y0 = (min_y - MARGIN).max(0);
+                let y1 = (max_y + MARGIN).min(source_h - 1);
+                if x0 <= x1 && y0 <= y1 {
+                    (
+                        x0 as u32,
+                        y0 as u32,
+                        (x1 - x0 + 1) as u32,
+                        (y1 - y0 + 1) as u32,
+                    )
+                } else {
+                    (0, 0, 0, 0)
+                }
+            } else {
+                (0, 0, 0, 0)
+            };
+            tiles.push(TilePlan {
+                x,
+                y,
+                width,
+                height,
+                source_x,
+                source_y,
+                source_w,
+                source_h,
+            });
+            x += width;
+        }
+        y += height;
+    }
+    tiles
 }
 
 #[cfg(test)]
