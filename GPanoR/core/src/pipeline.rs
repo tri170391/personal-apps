@@ -11,7 +11,7 @@ use crate::gpu::{render_gpu_ewa, GPU_BACKEND_NAME};
 use crate::jpeg::{encode_jpeg_with_metadata, JpegMetadata};
 use crate::metadata::{encode_exif_for_output, read_source_metadata, SourceMetadata};
 use crate::profile::TemplateProfile;
-use crate::render::{render_cpu_ewa, render_cpu_ewa_with_cancel, RenderBackend};
+use crate::render::{render_cpu_ewa_with_cancel, RenderBackend};
 use crate::tiff_source::decode_tiff;
 use crate::xmp::output_xmp;
 

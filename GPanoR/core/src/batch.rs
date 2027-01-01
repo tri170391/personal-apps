@@ -461,6 +461,7 @@ fn run_batch_parallel(
     }
     let workers = options.parallelism.min(total).max(1);
     let next = AtomicUsize::new(0);
+    let next = &next;
     let (sender, receiver) = mpsc::channel::<BatchMessage>();
     std::thread::scope(|scope| {
         for _ in 0..workers {
@@ -828,7 +829,7 @@ mod tests {
         assert_eq!(outcome.manifest.files.len(), 4);
         for (index, name) in names.iter().enumerate() {
             let entry = &outcome.manifest.files[index];
-            assert!(entry.input.ends_with(format!("{name}.tif")));
+            assert!(entry.input.ends_with(&format!("{name}.tif")));
             assert_eq!(Path::new(&entry.output), output_dir.join(format!("{name}.jpg")));
             assert_eq!(entry.status, BatchStatus::Success);
         }
