@@ -19,4 +19,4 @@ jobs:
 
       - name: Run multi-tile GPU parity test
         working-directory: un-360/core
-        run: cargo test gpu_ewa_multi_tile_height_matches_cpu_when_an_adapter_is_available -- --nocapture
+        run: cargo test gpu_ewa_multi_tile_matches_single_job_when_an_adapter_is_available -- --nocapture

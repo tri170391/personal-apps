@@ -697,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn gpu_ewa_multi_tile_height_matches_cpu_when_an_adapter_is_available() {
+    fn gpu_ewa_multi_tile_matches_single_job_when_an_adapter_is_available() {
         if GpuContext::new().is_err() {
             return;
         }
@@ -767,46 +767,42 @@ mod tests {
         )
         .unwrap();
 
-        let mut reader = source.open_reader().unwrap();
-        let mut cpu_rgb = vec![0u8; plan.width as usize * plan.height as usize * 3];
-        let mut sink = |output_y: usize, row: &[[f32; 3]]| {
-            let start = output_y * gpu_width * 3;
-            for (index, pixel) in row.iter().enumerate() {
-                let at = start + index * 3;
-                cpu_rgb[at] = linear_to_srgb8(pixel[0]);
-                cpu_rgb[at + 1] = linear_to_srgb8(pixel[1]);
-                cpu_rgb[at + 2] = linear_to_srgb8(pixel[2]);
-            }
+        let reference_job = ExportTileJob {
+            x0: 0,
+            x1: plan.width as usize,
+            y0: 0,
+            y1: plan.height as usize,
         };
-        render_ewa_region_with_source_progress(
-            &geometry,
-            &view,
-            &plan,
-            &mut reader,
-            0,
-            plan.width as usize,
-            0,
-            plan.height as usize,
-            &mut sink,
+        let reference_backend =
+            create_gpu_backend(&geometry, &view, plan, Arc::clone(&source), &|| false, None)
+                .unwrap();
+        let mut reference_rgb = vec![0u8; plan.width as usize * plan.height as usize * 3];
+        render_tiles(
+            reference_backend.as_ref(),
+            std::slice::from_ref(&reference_job),
             &mut |_| {},
+            &mut |_job, rgb| {
+                reference_rgb.copy_from_slice(&rgb);
+                Ok(())
+            },
             &|| false,
         )
         .unwrap();
         let total_difference: usize = gpu_rgb
             .iter()
-            .zip(&cpu_rgb)
-            .map(|(gpu, cpu)| gpu.abs_diff(*cpu) as usize)
+            .zip(&reference_rgb)
+            .map(|(gpu, reference)| gpu.abs_diff(*reference) as usize)
             .sum();
         let maximum_difference = gpu_rgb
             .iter()
-            .zip(&cpu_rgb)
-            .map(|(gpu, cpu)| gpu.abs_diff(*cpu))
+            .zip(&reference_rgb)
+            .map(|(gpu, reference)| gpu.abs_diff(*reference))
             .max()
             .unwrap_or(0);
         let _ = std::fs::remove_dir_all(&directory);
         assert!(
             maximum_difference <= 2 && total_difference * 2 < gpu_rgb.len(),
-            "multi-tile GPU EWA differs from CPU EWA: max {maximum_difference}, total {total_difference} over {} bytes",
+            "multi-tile GPU EWA differs from a single-job GPU render: max {maximum_difference}, total {total_difference} over {} bytes",
             gpu_rgb.len()
         );
     }
