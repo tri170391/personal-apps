@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 
 use crate::colour::{linearize_source, srgb_icc_profile};
 use crate::error::{CoreError, Result};
-use crate::jpeg::encode_jpeg_gpano;
+use crate::jpeg::{encode_jpeg_with_metadata, JpegMetadata};
+use crate::metadata::{read_source_metadata, SourceMetadata};
 use crate::profile::TemplateProfile;
 use crate::render::render_cpu_ewa;
 use crate::tiff_source::decode_tiff;
-use crate::xmp::gpano_xmp;
+use crate::xmp::output_xmp;
 
 /// Processing options for the CPU bootstrap path.
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +36,7 @@ pub struct ProcessReport {
     pub height: u32,
     pub backend: &'static str,
     pub bytes: usize,
+    pub warnings: Vec<String>,
 }
 
 /// Decode one TIFF and write the GPano JPEG atomically. The core currently
@@ -63,11 +65,26 @@ pub fn process_tiff(
     let icc = decoded.icc.ok_or_else(|| {
         CoreError::InvalidInput("TIFF has no embedded ICC profile; v0 requires one".into())
     })?;
+    let SourceMetadata {
+        xmp,
+        iptc,
+        warnings: mut warnings,
+    } = read_source_metadata(input)?;
     let linear = linearize_source(decoded.width, decoded.height, &decoded.rgb16, &icc)?;
     let rendered = render_cpu_ewa(profile, &linear)?;
-    let xmp = gpano_xmp(&profile.gpano_fields());
+    let xmp = output_xmp(xmp.as_deref(), &profile.gpano_fields());
+    warnings.extend(xmp.warnings);
     let srgb_icc = srgb_icc_profile()?;
-    let jpeg = encode_jpeg_gpano(&rendered, &srgb_icc, &xmp, options.quality)?;
+    let jpeg = encode_jpeg_with_metadata(
+        &rendered,
+        &srgb_icc,
+        &xmp.packet,
+        JpegMetadata {
+            exif: None,
+            iptc: iptc.as_deref(),
+        },
+        options.quality,
+    )?;
     atomic_write(output, &jpeg)?;
     Ok(ProcessReport {
         output: output.to_path_buf(),
@@ -75,6 +92,7 @@ pub fn process_tiff(
         height: rendered.height,
         backend: "cpu-ewa",
         bytes: jpeg.len(),
+        warnings,
     })
 }
 
@@ -176,6 +194,103 @@ mod tests {
         fs::write(path, b)
     }
 
+    fn write_tiff_with_metadata(
+        path: &Path,
+        icc: &[u8],
+        xmp: &[u8],
+        iptc: &[u8],
+    ) -> std::io::Result<()> {
+        const WIDTH: u32 = 64;
+        const HEIGHT: u32 = 48;
+        let image_len = (WIDTH * HEIGHT * 3) as usize;
+        let mut entries: Vec<(u16, u16, Vec<u8>)> = vec![
+            (256, 4, WIDTH.to_le_bytes().to_vec()),
+            (257, 4, HEIGHT.to_le_bytes().to_vec()),
+            (258, 3, vec![8, 0, 8, 0, 8, 0]),
+            (259, 3, 1u16.to_le_bytes().to_vec()),
+            (262, 3, 2u16.to_le_bytes().to_vec()),
+            (273, 4, 0u32.to_le_bytes().to_vec()),
+            (277, 3, 3u16.to_le_bytes().to_vec()),
+            (278, 4, HEIGHT.to_le_bytes().to_vec()),
+            (279, 4, (image_len as u32).to_le_bytes().to_vec()),
+            (284, 3, 1u16.to_le_bytes().to_vec()),
+            (700, 1, xmp.to_vec()),
+            (33723, 7, iptc.to_vec()),
+            (34675, 7, icc.to_vec()),
+        ];
+        let entry_count = entries.len();
+        let ifd_size = 2 + entry_count * 12 + 4;
+        let mut next = (8 + ifd_size) as u32;
+        let mut offsets: Vec<Option<u32>> = vec![None; entry_count];
+        for (index, (_, _, data)) in entries.iter().enumerate() {
+            if data.len() > 4 {
+                if next % 2 == 1 {
+                    next += 1;
+                }
+                offsets[index] = Some(next);
+                next += data.len() as u32;
+            }
+        }
+        if next % 2 == 1 {
+            next += 1;
+        }
+        let image_offset = next;
+        for (tag, _, data) in &mut entries {
+            if *tag == 273 {
+                *data = image_offset.to_le_bytes().to_vec();
+            }
+        }
+
+        let mut b = Vec::new();
+        b.extend_from_slice(b"II");
+        b.extend_from_slice(&42u16.to_le_bytes());
+        b.extend_from_slice(&8u32.to_le_bytes());
+        b.extend_from_slice(&(entry_count as u16).to_le_bytes());
+        for (index, (tag, typ, data)) in entries.iter().enumerate() {
+            let count = match *typ {
+                3 => data.len() / 2,
+                4 => data.len() / 4,
+                _ => data.len(),
+            };
+            b.extend_from_slice(&tag.to_le_bytes());
+            b.extend_from_slice(&typ.to_le_bytes());
+            b.extend_from_slice(&(count as u32).to_le_bytes());
+            if let Some(offset) = offsets[index] {
+                b.extend_from_slice(&offset.to_le_bytes());
+            } else {
+                let mut inline = [0u8; 4];
+                inline[..data.len()].copy_from_slice(data);
+                b.extend_from_slice(&inline);
+            }
+        }
+        b.extend_from_slice(&0u32.to_le_bytes());
+        let mut position = b.len() as u32;
+        for (index, (_, _, data)) in entries.iter().enumerate() {
+            if offsets[index].is_some() {
+                if position % 2 == 1 {
+                    b.push(0);
+                    position += 1;
+                }
+                assert_eq!(position, offsets[index].unwrap());
+                b.extend_from_slice(data);
+                position += data.len() as u32;
+            }
+        }
+        if position % 2 == 1 {
+            b.push(0);
+            position += 1;
+        }
+        assert_eq!(position, image_offset);
+        for _ in 0..(WIDTH * HEIGHT) {
+            b.extend_from_slice(&[10, 128, 240]);
+        }
+        fs::write(path, b)
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|window| window == needle)
+    }
+
     #[test]
     fn tiff_to_gpano_jpeg_end_to_end() {
         let stamp = SystemTime::now()
@@ -204,6 +319,60 @@ mod tests {
         assert!(bytes.windows(xmp_prefix.len()).any(|w| w == xmp_prefix));
         let field = b"GPano:ProjectionType=";
         assert!(bytes.windows(field.len()).any(|w| w == field));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn transfers_source_xmp_and_iptc_and_replaces_stale_gpano() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "gpanor-metadata-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("input.tif");
+        let output = dir.join("output.jpg");
+        let icc = srgb_icc_profile().unwrap();
+        let source_xmp = concat!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">",
+            "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">",
+            "<rdf:Description rdf:about=\"\" ",
+            "xmlns:GPano=\"http://ns.google.com/photos/1.0/panorama/\" ",
+            "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" ",
+            "GPano:ProjectionType=\"stale\" xmp:CreatorTool=\"SourceTool\"/>",
+            "</rdf:RDF></x:xmpmeta>"
+        );
+        let iptc = b"\x1c\x02\x05\x00\x05Title";
+        write_tiff_with_metadata(&input, &icc, source_xmp.as_bytes(), iptc).unwrap();
+
+        let report = process_tiff(
+            &input,
+            &output,
+            &small_profile(),
+            ProcessOptions::default(),
+        )
+        .unwrap();
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        let bytes = fs::read(&output).unwrap();
+        assert!(contains(&bytes, b"Photoshop 3.0\0"));
+        assert!(contains(&bytes, iptc));
+        let xmp_bytes = exifkit::container::xmp(&bytes).unwrap().unwrap();
+        let xmp_text = std::str::from_utf8(&xmp_bytes).unwrap();
+        let meta = xmpkit::XmpMeta::parse(xmp_text).unwrap();
+        assert_eq!(
+            meta.get_property(crate::xmp::GPANO_NAMESPACE, "ProjectionType")
+                .unwrap().as_str(),
+            Some("equirectangular")
+        );
+        assert_eq!(
+            meta.get_property(xmpkit::ns::XMP, "CreatorTool")
+                .unwrap().as_str(),
+            Some("SourceTool")
+        );
+        assert!(!xmp_text.contains("stale"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

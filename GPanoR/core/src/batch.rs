@@ -297,6 +297,7 @@ pub fn process_batch(
                                 entry.backend = Some(report.backend.to_string());
                                 entry.fallback_reason = Some(BATCH_FALLBACK_REASON.into());
                                 entry.output_bytes = Some(report.bytes);
+                                entry.warnings = report.warnings;
                             }
                             Err(error) => entry.error = Some(error.to_string()),
                         }

@@ -15,6 +15,8 @@ pub enum CoreError {
     InvalidInput(String),
     #[error("manifest error: {0}")]
     Manifest(String),
+    #[error("metadata error: {0}")]
+    Metadata(String),
     #[error("source dimensions {width}x{height} do not match the profile ({expected_width}x{expected_height})")]
     DimensionMismatch {
         width: u32,

@@ -8,15 +8,36 @@ use crate::render::Rgb8Image;
 use crate::xmp::XMP_APP1_PREFIX;
 
 const ICC_PREFIX: &[u8; 12] = b"ICC_PROFILE\0";
+const EXIF_PREFIX: &[u8; 6] = b"Exif\0\0";
+const PHOTOSHOP_HEADER: &[u8; 14] = b"Photoshop 3.0\0";
 const MAX_ICC_CHUNK_DATA: usize = 65_533 - 14;
-const MAX_APP1_PAYLOAD: usize = 65_533;
+const MAX_SEGMENT_PAYLOAD: usize = 65_533;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct JpegMetadata<'a> {
+    /// Bare TIFF/Exif block, without the `Exif\0\0` prefix.
+    pub exif: Option<&'a [u8]>,
+    /// Raw IPTC-NAA bytes, wrapped in a Photoshop APP13 resource.
+    pub iptc: Option<&'a [u8]>,
+}
 
 /// Encode an sRGB8 raster. The caller supplies the already-serialised sRGB
-/// profile and GPano XMP packet.
+/// profile and XMP packet.
 pub fn encode_jpeg_gpano(
     image: &Rgb8Image,
     srgb_icc: &[u8],
     xmp: &str,
+    quality: f32,
+) -> Result<Vec<u8>> {
+    encode_jpeg_with_metadata(image, srgb_icc, xmp, JpegMetadata::default(), quality)
+}
+
+/// Encode an sRGB8 raster with optional Exif and IPTC metadata.
+pub fn encode_jpeg_with_metadata(
+    image: &Rgb8Image,
+    srgb_icc: &[u8],
+    xmp: &str,
+    metadata: JpegMetadata<'_>,
     quality: f32,
 ) -> Result<Vec<u8>> {
     let width = u16::try_from(image.width).map_err(|_| CoreError::Jpeg("width exceeds JPEG limit".into()))?;
@@ -39,8 +60,14 @@ pub fn encode_jpeg_gpano(
         .start_compress(Vec::new())
         .map_err(|e| CoreError::Jpeg(e.to_string()))?;
 
+    if let Some(exif) = metadata.exif {
+        write_exif(&mut started, exif)?;
+    }
     write_icc(&mut started, srgb_icc)?;
     write_xmp(&mut started, xmp)?;
+    if let Some(iptc) = metadata.iptc {
+        write_iptc(&mut started, iptc)?;
+    }
     started
         .write_scanlines(&rgb)
         .map_err(|e| CoreError::Jpeg(e.to_string()))?;
@@ -66,12 +93,55 @@ fn write_icc(started: &mut mozjpeg::compress::CompressStarted<Vec<u8>>, icc: &[u
     Ok(())
 }
 
+fn write_exif(
+    started: &mut mozjpeg::compress::CompressStarted<Vec<u8>>,
+    exif: &[u8],
+) -> Result<()> {
+    let mut payload = Vec::with_capacity(EXIF_PREFIX.len() + exif.len());
+    payload.extend_from_slice(EXIF_PREFIX);
+    payload.extend_from_slice(exif);
+    if payload.len() > MAX_SEGMENT_PAYLOAD {
+        return Err(CoreError::Jpeg(
+            "Exif block exceeds one JPEG APP1 segment".into(),
+        ));
+    }
+    started.write_marker(Marker::APP(1), &payload);
+    Ok(())
+}
+
+fn write_iptc(
+    started: &mut mozjpeg::compress::CompressStarted<Vec<u8>>,
+    iptc: &[u8],
+) -> Result<()> {
+    // Adobe Photoshop image resource: signature, IPTC-NAA id, an empty Pascal
+    // name padded to even, then a big-endian length and the IIM payload.
+    let mut payload = Vec::with_capacity(PHOTOSHOP_HEADER.len() + 14 + iptc.len());
+    payload.extend_from_slice(PHOTOSHOP_HEADER);
+    payload.extend_from_slice(b"8BIM");
+    payload.extend_from_slice(&0x0404u16.to_be_bytes());
+    payload.extend_from_slice(&[0, 0]);
+    let len = u32::try_from(iptc.len())
+        .map_err(|_| CoreError::Jpeg("IPTC block is too large".into()))?;
+    payload.extend_from_slice(&len.to_be_bytes());
+    payload.extend_from_slice(iptc);
+    if iptc.len() % 2 == 1 {
+        payload.push(0);
+    }
+    if payload.len() > MAX_SEGMENT_PAYLOAD {
+        return Err(CoreError::Jpeg(
+            "IPTC block exceeds one JPEG APP13 segment".into(),
+        ));
+    }
+    started.write_marker(Marker::APP(13), &payload);
+    Ok(())
+}
+
 fn write_xmp(started: &mut mozjpeg::compress::CompressStarted<Vec<u8>>, xmp: &str) -> Result<()> {
     let mut payload = Vec::with_capacity(XMP_APP1_PREFIX.len() + xmp.len());
     payload.extend_from_slice(XMP_APP1_PREFIX);
     payload.extend_from_slice(xmp.as_bytes());
-    if payload.len() > MAX_APP1_PAYLOAD {
-        return Err(CoreError::Jpeg("GPano XMP packet exceeds one JPEG APP1 segment".into()));
+    if payload.len() > MAX_SEGMENT_PAYLOAD {
+        return Err(CoreError::Jpeg("XMP packet exceeds one JPEG APP1 segment".into()));
     }
     started.write_marker(Marker::APP(1), &payload);
     Ok(())
@@ -102,5 +172,25 @@ mod tests {
         assert!(contains(&bytes, ICC_PREFIX));
         assert!(contains(&bytes, b"http://ns.adobe.com/xap/1.0/"));
         assert!(contains(&bytes, b"GPano:ProjectionType=\"equirectangular\""));
+    }
+
+    #[test]
+    fn wraps_iptc_in_a_photoshop_app13_segment() {
+        let image = Rgb8Image {
+            width: 2,
+            height: 2,
+            pixels: vec![[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]],
+        };
+        let icc = srgb_icc_profile().unwrap();
+        let xmp = gpano_xmp(&TemplateProfile::template_v0().gpano_fields());
+        let iptc = b"\x1c\x02\x05\x00\x05Title";
+        let metadata = JpegMetadata {
+            exif: None,
+            iptc: Some(iptc),
+        };
+        let bytes = encode_jpeg_with_metadata(&image, &icc, &xmp, metadata, 95.0).unwrap();
+        assert!(contains(&bytes, PHOTOSHOP_HEADER));
+        assert!(contains(&bytes, b"8BIM\x04\x04\x00\x00"));
+        assert!(contains(&bytes, iptc));
     }
 }
