@@ -72,6 +72,10 @@ jobs:
         working-directory: un-360/app
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
+      - name: Test Flutter UI at phone sizes
+        working-directory: un-360/app
+        run: flutter test
+
       - name: Prepare shared release signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

@@ -121,18 +121,16 @@ class _OpenScreenState extends State<OpenScreen> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Container(
-          width: 58,
-          height: 58,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [scheme.primary, const Color(0xFF2E8E7B)],
-            ),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: Image.asset(
+            'assets/un360_icon.png',
+            width: 58,
+            height: 58,
+            fit: BoxFit.cover,
+            filterQuality: FilterQuality.medium,
+            semanticLabel: 'Un-360 app icon',
           ),
-          child: Icon(Icons.panorama, color: scheme.onPrimary, size: 32),
         ),
         const SizedBox(width: 16),
         Expanded(

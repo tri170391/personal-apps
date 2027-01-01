@@ -261,16 +261,42 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Widget _buildEditor(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final panelWidth = (screenWidth * 0.38).clamp(280.0, 380.0).toDouble();
     return Scaffold(
       backgroundColor: const Color(0xFF060A09),
       body: SafeArea(
-        child: Row(
-          children: [
-            Expanded(child: _buildPreviewColumn(context, scheme)),
-            _buildPanel(context, scheme, panelWidth),
-          ],
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final landscape = constraints.maxWidth > constraints.maxHeight;
+            final split = constraints.maxWidth >= 700 ||
+                (landscape && constraints.maxWidth >= 540);
+            if (!split) {
+              return Column(
+                children: [
+                  Expanded(
+                    flex: 5,
+                    child: _buildPreviewColumn(context, scheme),
+                  ),
+                  Expanded(
+                    flex: 6,
+                    child: _buildPanel(
+                      context,
+                      scheme,
+                      null,
+                      compact: true,
+                    ),
+                  ),
+                ],
+              );
+            }
+            final panelWidth =
+                (constraints.maxWidth * 0.38).clamp(280.0, 380.0).toDouble();
+            return Row(
+              children: [
+                Expanded(child: _buildPreviewColumn(context, scheme)),
+                _buildPanel(context, scheme, panelWidth, compact: false),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -372,6 +398,8 @@ class _EditorScreenState extends State<EditorScreen> {
                 const SizedBox(height: 2),
                 Text(
                   '${_state.aspect}  ·  ${_state.outputW} × ${_state.outputH} px  ·  sRGB',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -445,20 +473,31 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
-  Widget _buildPanel(BuildContext context, ColorScheme scheme, double width) {
+  Widget _buildPanel(
+    BuildContext context,
+    ColorScheme scheme,
+    double? width, {
+    required bool compact,
+  }) {
     final textTheme = Theme.of(context).textTheme;
     return Container(
       width: width,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
-        border: Border(
-          left: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: 0.35),
-          ),
-        ),
+        border: compact
+            ? Border(
+                top: BorderSide(
+                  color: scheme.outlineVariant.withValues(alpha: 0.35),
+                ),
+              )
+            : Border(
+                left: BorderSide(
+                  color: scheme.outlineVariant.withValues(alpha: 0.35),
+                ),
+              ),
       ),
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 18, 18, 24),
+        padding: EdgeInsets.fromLTRB(18, compact ? 14 : 18, 18, compact ? 28 : 24),
         children: [
           _panelLabel(scheme, textTheme, 'FRAME'),
           const SizedBox(height: 10),
