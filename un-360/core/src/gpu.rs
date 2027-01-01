@@ -39,6 +39,7 @@ impl GpuContext {
         .map_err(|error| GpuInitError(format!("no GPU adapter: {error}")))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("un360-gpu"),
+            required_limits: adapter.limits(),
             ..Default::default()
         }))
         .map_err(|error| GpuInitError(format!("no GPU device: {error}")))?;

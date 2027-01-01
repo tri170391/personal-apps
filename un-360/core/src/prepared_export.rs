@@ -22,16 +22,16 @@ use crate::render::{render_tiles, RenderScheduleError, TileBackend, TileWorker};
 use crate::resample::{render_ewa_region_with_source_progress, ResampleError};
 use crate::view::{OutputPlan, View};
 
-const OUTPUT_TILE_EDGE: usize = 512;
+pub(crate) const OUTPUT_TILE_EDGE: usize = 512;
 const DEFAULT_EXPORT_WORKERS: usize = 4;
 static NEXT_OUTPUT: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy)]
-struct ExportTileJob {
-    x0: usize,
-    x1: usize,
-    y0: usize,
-    y1: usize,
+pub(crate) struct ExportTileJob {
+    pub(crate) x0: usize,
+    pub(crate) x1: usize,
+    pub(crate) y0: usize,
+    pub(crate) y1: usize,
 }
 
 struct ExportWorker {

@@ -12,6 +12,7 @@ pub mod jpeg;
 pub mod metadata;
 pub mod prepared;
 pub mod prepared_export;
+pub mod prepared_gpu;
 pub mod render;
 pub mod resample;
 pub mod view;

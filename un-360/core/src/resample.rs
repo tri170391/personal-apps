@@ -542,6 +542,53 @@ pub(crate) fn needed_source_rect(
     Ok(Some((min_x, max_x, min_y, max_y)))
 }
 
+/// Whether the current output plan would select a prefilter level for at
+/// least one output pixel.  The GPU backend currently renders the base level
+/// only, so callers use this to fall back to the CPU pipeline.
+pub(crate) fn view_uses_prefilter(
+    geometry: &PanoGeometry,
+    view: &View,
+    plan: &OutputPlan,
+    prefilter_levels: &[PrefilterLevel],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<bool, ResampleError> {
+    if prefilter_levels.is_empty() {
+        return Ok(false);
+    }
+    let orientation = view.orientation.to_mat3();
+    let support = EWA_LANCZOS_SHARP_SUPPORT;
+    for output_y in 0..plan.height {
+        if cancelled() {
+            return Err(ResampleError::Cancelled);
+        }
+        let y = plan.height as f64 / 2.0 - (output_y as f64 + 0.5);
+        for output_x in 0..plan.width {
+            let x = (output_x as f64 + 0.5) - plan.width as f64 / 2.0;
+            let mapping = map_output_pixel(
+                geometry,
+                plan,
+                orientation,
+                view.projection,
+                x,
+                y,
+            )
+            .ok_or_else(|| {
+                ResampleError::InvalidMapping(format!("at ({output_x}, {output_y})"))
+            })?;
+            let j00 = mapping.jacobian[0][0];
+            let j01 = mapping.jacobian[0][1];
+            let j10 = mapping.jacobian[1][0];
+            let j11 = mapping.jacobian[1][1];
+            let extent_x = support * (j00 * j00 + j01 * j01).sqrt();
+            let extent_y = support * (j10 * j10 + j11 * j11).sqrt();
+            if extent_x.max(extent_y) > PREFILTER_SUPPORT_THRESHOLD {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn map_output_pixel(
     geometry: &PanoGeometry,
     plan: &OutputPlan,
