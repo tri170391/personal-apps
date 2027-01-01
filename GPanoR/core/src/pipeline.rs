@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::colour::{linearize_source, srgb_icc_profile};
 use crate::error::{CoreError, Result};
 use crate::jpeg::{encode_jpeg_with_metadata, JpegMetadata};
-use crate::metadata::{read_source_metadata, SourceMetadata};
+use crate::metadata::{encode_exif_for_output, read_source_metadata, SourceMetadata};
 use crate::profile::TemplateProfile;
 use crate::render::render_cpu_ewa;
 use crate::tiff_source::decode_tiff;
@@ -68,19 +68,28 @@ pub fn process_tiff(
     let SourceMetadata {
         xmp,
         iptc,
+        exif,
         warnings: mut warnings,
     } = read_source_metadata(input)?;
     let linear = linearize_source(decoded.width, decoded.height, &decoded.rgb16, &icc)?;
     let rendered = render_cpu_ewa(profile, &linear)?;
     let xmp = output_xmp(xmp.as_deref(), &profile.gpano_fields());
     warnings.extend(xmp.warnings);
+    let exif = exif.and_then(|exif| {
+        encode_exif_for_output(
+            exif,
+            profile.cropped_width(),
+            profile.cropped_height(),
+            &mut warnings,
+        )
+    });
     let srgb_icc = srgb_icc_profile()?;
     let jpeg = encode_jpeg_with_metadata(
         &rendered,
         &srgb_icc,
         &xmp.packet,
         JpegMetadata {
-            exif: None,
+            exif: exif.as_deref(),
             iptc: iptc.as_deref(),
         },
         options.quality,
@@ -209,7 +218,11 @@ mod tests {
             (258, 3, vec![8, 0, 8, 0, 8, 0]),
             (259, 3, 1u16.to_le_bytes().to_vec()),
             (262, 3, 2u16.to_le_bytes().to_vec()),
+            (270, 2, b"source description\0".to_vec()),
+            (271, 2, b"Fujifilm\0".to_vec()),
+            (272, 2, b"GFX 50S\0".to_vec()),
             (273, 4, 0u32.to_le_bytes().to_vec()),
+            (274, 3, 3u16.to_le_bytes().to_vec()),
             (277, 3, 3u16.to_le_bytes().to_vec()),
             (278, 4, HEIGHT.to_le_bytes().to_vec()),
             (279, 4, (image_len as u32).to_le_bytes().to_vec()),
@@ -373,6 +386,48 @@ mod tests {
             Some("SourceTool")
         );
         assert!(!xmp_text.contains("stale"));
+        let output_exif = exifkit::ExifReader::new().read(&bytes).unwrap().0;
+        assert_eq!(
+            output_exif.get(exifkit::tag::MAKE).unwrap().as_deref(),
+            Some("Fujifilm")
+        );
+        assert_eq!(
+            output_exif.get(exifkit::tag::MODEL).unwrap().as_deref(),
+            Some("GFX 50S")
+        );
+        assert_eq!(
+            output_exif
+                .get(exifkit::tag::IMAGE_DESCRIPTION)
+                .unwrap()
+                .as_deref(),
+            Some("source description")
+        );
+        assert_eq!(
+            output_exif.get(exifkit::tag::ORIENTATION).unwrap(),
+            Some(exifkit::tag::Orientation::Normal)
+        );
+        assert_eq!(
+            output_exif.get(exifkit::tag::COLOR_SPACE).unwrap(),
+            Some(exifkit::tag::ColorSpace::Srgb)
+        );
+        assert_eq!(
+            output_exif
+                .get(exifkit::tag::PIXEL_X_DIMENSION)
+                .unwrap(),
+            Some(96)
+        );
+        assert_eq!(
+            output_exif
+                .get(exifkit::tag::PIXEL_Y_DIMENSION)
+                .unwrap(),
+            Some(75)
+        );
+        assert!(output_exif
+            .entry(exifkit::tag::Tag::IMAGE_WIDTH)
+            .is_none());
+        assert!(output_exif
+            .entry(exifkit::tag::Tag::STRIP_OFFSETS)
+            .is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 }
