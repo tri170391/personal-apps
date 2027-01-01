@@ -9,6 +9,7 @@ pub mod colour;
 pub mod imageio;
 pub mod jpeg;
 pub mod metadata;
+pub mod render;
 pub mod resample;
 pub mod view;
 mod xml_guard;
