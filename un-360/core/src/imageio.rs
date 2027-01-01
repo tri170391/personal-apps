@@ -22,6 +22,9 @@ use crate::resample::{
 use crate::view::{OutputPlan, View};
 use crate::LinearImage;
 
+#[cfg(test)]
+use crate::resample::render_ewa_with_source_progress;
+
 /// Upper bound for a decoded source image before any scanline allocation.
 pub const MAX_DECODE_PIXELS: u64 = 100_000_000;
 /// Upper bound for an output plan before the encoder is started.
