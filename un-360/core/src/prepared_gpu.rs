@@ -7,6 +7,7 @@
 //! prepared-source backend.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::gpu::GpuContext;
 use crate::gpano::PanoGeometry;
@@ -23,6 +24,7 @@ use crate::view::{OutputPlan, Projection, View};
 const GPU_MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
 const LUT_SEGMENTS: usize = 8192;
 const PARAM_BYTES: usize = 144;
+static NEXT_GPU_TEST: AtomicU64 = AtomicU64::new(1);
 
 const SHADER: &str = r#"
 struct Params {
@@ -548,6 +550,30 @@ impl TileWorker<ExportTileJob, Vec<u8>> for GpuExportWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpano::{Pose, ValidationState};
+    use crate::imageio::{encode_jpeg_v1, linear_to_srgb8};
+    use crate::render::render_tiles;
+    use crate::resample::{render_ewa_region_with_source_progress, LinearImage};
+    use crate::view::Aspect;
+
+    fn geometry_for(width: u32, height: u32) -> PanoGeometry {
+        PanoGeometry {
+            full_w: width as f64,
+            full_h: height as f64,
+            crop_w: width as f64,
+            crop_h: height as f64,
+            left: 0.0,
+            top: 0.0,
+            source_w: width,
+            source_h: height,
+            wraps_longitude: true,
+            exif_orientation: 1,
+            pose: Pose::default(),
+            use_panorama_viewer: Some(true),
+            warnings: Vec::new(),
+            state: ValidationState::Ok,
+        }
+    }
 
     #[test]
     fn gpu_ewa_shader_parses_and_validates() {
@@ -558,5 +584,97 @@ mod tests {
         )
         .validate(&module)
         .expect("WGSL must validate");
+    }
+
+    #[test]
+    fn gpu_ewa_tile_matches_cpu_when_an_adapter_is_available() {
+        if GpuContext::new().is_err() {
+            return;
+        }
+        let width = 320usize;
+        let height = 160usize;
+        let mut image = LinearImage::new(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                image.pixels[y * width + x] = [
+                    (x as f32 + 1.0) / width as f32,
+                    (y as f32 + 1.0) / height as f32,
+                    ((x + y) % 17) as f32 / 17.0,
+                ];
+            }
+        }
+        let jpeg = encode_jpeg_v1(&image).unwrap();
+        let geometry = geometry_for(width as u32, height as u32);
+        let view = View::from_euler(0.0, 0.0, 0.0, 50.0_f64.to_radians(), Aspect::R16x9);
+        let plan = geometry.plan_output(&view).unwrap();
+        let directory = std::env::temp_dir().join(format!(
+            "un360-gpu-parity-{}-{}",
+            std::process::id(),
+            NEXT_GPU_TEST.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let source = Arc::new(PreparedSource::from_jpeg(&geometry, &jpeg, &directory).unwrap());
+        let job = ExportTileJob {
+            x0: 0,
+            x1: plan.width as usize,
+            y0: 0,
+            y1: plan.height as usize,
+        };
+        let backend =
+            create_gpu_backend(&geometry, &view, plan, Arc::clone(&source), &|| false).unwrap();
+        let mut gpu_rgb = Vec::new();
+        render_tiles(
+            backend.as_ref(),
+            std::slice::from_ref(&job),
+            &mut |_| {},
+            &mut |_job, rgb| {
+                gpu_rgb = rgb;
+                Ok(())
+            },
+            &|| false,
+        )
+        .unwrap();
+
+        let mut reader = source.open_reader().unwrap();
+        let mut cpu_rgb = Vec::new();
+        let mut sink = |_output_y: usize, row: &[[f32; 3]]| {
+            for pixel in row {
+                cpu_rgb.push(linear_to_srgb8(pixel[0]));
+                cpu_rgb.push(linear_to_srgb8(pixel[1]));
+                cpu_rgb.push(linear_to_srgb8(pixel[2]));
+            }
+        };
+        render_ewa_region_with_source_progress(
+            &geometry,
+            &view,
+            &plan,
+            &mut reader,
+            0,
+            plan.width as usize,
+            0,
+            plan.height as usize,
+            &mut sink,
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(gpu_rgb.len(), cpu_rgb.len());
+        let total_difference: usize = gpu_rgb
+            .iter()
+            .zip(&cpu_rgb)
+            .map(|(gpu, cpu)| gpu.abs_diff(*cpu) as usize)
+            .sum();
+        let maximum_difference = gpu_rgb
+            .iter()
+            .zip(&cpu_rgb)
+            .map(|(gpu, cpu)| gpu.abs_diff(*cpu))
+            .max()
+            .unwrap_or(0);
+        let _ = std::fs::remove_dir_all(&directory);
+        assert!(
+            maximum_difference <= 2 && total_difference * 2 < gpu_rgb.len(),
+            "GPU EWA differs from CPU EWA: max {maximum_difference}, total {total_difference} over {} bytes",
+            gpu_rgb.len()
+        );
     }
 }
