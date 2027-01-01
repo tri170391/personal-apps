@@ -10,6 +10,7 @@ for the full license text.
 | `purehtml-android/` | GPL-3.0-or-later | AndroidX/Kotlin dependencies are Apache-2.0; see its notices |
 | `GPano-Android/` | GPL-3.0-or-later | Original code is GPL; bundled/runtime PRoot, pr-cli, and Debian rootfs components retain their own licenses |
 | `GPano-Windows/` | GPL-3.0-or-later | Windows app source; Hugin and ExifTool are downloaded at runtime and retain their upstream licenses |
+| `GPanoR/` | GPL-3.0-or-later | Android-first Rust-core GPano batch app; reuses GPano Android UI code under GPL; Rust/crate notices to be added with the code |
 
 ## Third-party components
 
