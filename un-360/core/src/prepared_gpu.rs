@@ -401,31 +401,30 @@ impl GpuExportWorker {
             Projection::Cylindrical => 1u32,
         };
         let mut bytes = Vec::with_capacity(PARAM_BYTES);
-        let mut floats = |value: f32| bytes.extend_from_slice(&value.to_le_bytes());
-        floats(self.plan.width as f32);
-        floats(self.plan.height as f32);
-        floats(self.plan.focal_px as f32);
-        floats(self.geometry.full_w as f32);
-        floats(self.geometry.full_h as f32);
-        floats(self.geometry.crop_w as f32);
-        floats(self.geometry.crop_h as f32);
-        floats(self.geometry.left as f32);
-        floats(self.geometry.top as f32);
-        floats(EWA_LANCZOS_SHARP_SUPPORT as f32);
-        floats(self.region.0 as f32);
-        floats(self.region.2 as f32);
-        floats((self.region.1 - self.region.0 + 1) as f32);
-        floats((self.region.3 - self.region.2 + 1) as f32);
-        floats(self.geometry.source_w as f32);
-        floats(self.geometry.source_h as f32);
-        floats(LUT_SEGMENTS as f32);
+        push_f32(&mut bytes, self.plan.width as f32);
+        push_f32(&mut bytes, self.plan.height as f32);
+        push_f32(&mut bytes, self.plan.focal_px as f32);
+        push_f32(&mut bytes, self.geometry.full_w as f32);
+        push_f32(&mut bytes, self.geometry.full_h as f32);
+        push_f32(&mut bytes, self.geometry.crop_w as f32);
+        push_f32(&mut bytes, self.geometry.crop_h as f32);
+        push_f32(&mut bytes, self.geometry.left as f32);
+        push_f32(&mut bytes, self.geometry.top as f32);
+        push_f32(&mut bytes, EWA_LANCZOS_SHARP_SUPPORT as f32);
+        push_f32(&mut bytes, self.region.0 as f32);
+        push_f32(&mut bytes, self.region.2 as f32);
+        push_f32(&mut bytes, (self.region.1 - self.region.0 + 1) as f32);
+        push_f32(&mut bytes, (self.region.3 - self.region.2 + 1) as f32);
+        push_f32(&mut bytes, self.geometry.source_w as f32);
+        push_f32(&mut bytes, self.geometry.source_h as f32);
+        push_f32(&mut bytes, LUT_SEGMENTS as f32);
         bytes.extend_from_slice(&projection.to_le_bytes());
         bytes.extend_from_slice(&(self.geometry.wraps_longitude as u32).to_le_bytes());
         bytes.extend_from_slice(&0u32.to_le_bytes());
-        floats(job.x0 as f32);
-        floats(job.y0 as f32);
-        floats((job.x1 - job.x0) as f32);
-        floats((job.y1 - job.y0) as f32);
+        push_f32(&mut bytes, job.x0 as f32);
+        push_f32(&mut bytes, job.y0 as f32);
+        push_f32(&mut bytes, (job.x1 - job.x0) as f32);
+        push_f32(&mut bytes, (job.y1 - job.y0) as f32);
         for row in orientation {
             bytes.extend_from_slice(&(row[0] as f32).to_le_bytes());
             bytes.extend_from_slice(&(row[1] as f32).to_le_bytes());
@@ -435,6 +434,10 @@ impl GpuExportWorker {
         debug_assert_eq!(bytes.len(), PARAM_BYTES);
         bytes
     }
+}
+
+fn push_f32(bytes: &mut Vec<u8>, value: f32) {
+    bytes.extend_from_slice(&value.to_le_bytes());
 }
 
 impl TileWorker<ExportTileJob, Vec<u8>> for GpuExportWorker {
