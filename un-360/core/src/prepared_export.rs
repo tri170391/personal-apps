@@ -229,12 +229,19 @@ fn render_prepared_output(
         &jobs,
         &mut |fraction| progress(0.25 + fraction * 0.60),
         &mut |job, rgb| {
-            let offset = ((job.y0 * width + job.x0) * 3) as u64;
-            output
-                .file
-                .seek(SeekFrom::Start(offset))
-                .and_then(|_| output.file.write_all(&rgb))
-                .map_err(|error| error.to_string())
+            let tile_width = job.x1 - job.x0;
+            let tile_height = job.y1 - job.y0;
+            let row_bytes = tile_width * 3;
+            for row in 0..tile_height {
+                let offset = (((job.y0 + row) * width) + job.x0) as u64 * 3;
+                let source = row * row_bytes;
+                output
+                    .file
+                    .seek(SeekFrom::Start(offset))
+                    .and_then(|_| output.file.write_all(&rgb[source..source + row_bytes]))
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(())
         },
         cancelled,
     );
@@ -337,7 +344,7 @@ mod tests {
     use crate::gpano::{Pose, ValidationState};
     use crate::imageio::{encode_jpeg_v1, export_jpeg_with_progress_scratch};
     use crate::resample::LinearImage;
-    use crate::view::Aspect;
+    use crate::view::{Aspect, Projection};
 
     fn geometry_for(width: u32, height: u32) -> PanoGeometry {
         PanoGeometry {
@@ -387,6 +394,62 @@ mod tests {
         let view = View::from_euler(0.0, 0.0, 0.0, 50.0_f64.to_radians(), Aspect::R16x9);
         let legacy_dir = temp_dir("legacy");
         let prepared_dir = temp_dir("prepared");
+        let legacy = export_jpeg_with_progress_scratch(
+            &geometry,
+            &view,
+            &jpeg,
+            Some(&legacy_dir),
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        let prepared = export_jpeg_prepared(
+            &geometry,
+            &view,
+            &jpeg,
+            &prepared_dir,
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(legacy, prepared);
+        assert!(std::fs::read_dir(&legacy_dir).unwrap().next().is_none());
+        assert!(std::fs::read_dir(&prepared_dir).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&legacy_dir);
+        let _ = std::fs::remove_dir_all(&prepared_dir);
+    }
+
+    #[test]
+    fn prepared_export_matches_legacy_across_output_tile_columns() {
+        let width = 1100usize;
+        let height = 600usize;
+        let mut image = LinearImage::new(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                image.pixels[y * width + x] = [
+                    (x as f32 + 1.0) / width as f32,
+                    (y as f32 + 1.0) / height as f32,
+                    ((x + y) % 23) as f32 / 23.0,
+                ];
+            }
+        }
+        let jpeg = encode_jpeg_v1(&image).unwrap();
+        let geometry = geometry_for(width as u32, height as u32);
+        let view = View::from_euler(
+            0.0,
+            0.0,
+            0.0,
+            std::f64::consts::PI,
+            Aspect::R16x9,
+        )
+        .with_projection(Projection::Cylindrical);
+        let plan = geometry.plan_output(&view).unwrap();
+        assert!(
+            plan.width > 512,
+            "fixture must span more than one output tile column"
+        );
+        let legacy_dir = temp_dir("legacy-wide");
+        let prepared_dir = temp_dir("prepared-wide");
         let legacy = export_jpeg_with_progress_scratch(
             &geometry,
             &view,

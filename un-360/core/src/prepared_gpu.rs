@@ -754,8 +754,13 @@ mod tests {
             &jobs,
             &mut |_| {},
             &mut |job, rgb| {
-                let offset = (job.y0 * gpu_width + job.x0) * 3;
-                gpu_rgb[offset..offset + rgb.len()].copy_from_slice(&rgb);
+                let row_bytes = (job.x1 - job.x0) * 3;
+                for row in 0..(job.y1 - job.y0) {
+                    let destination = ((job.y0 + row) * gpu_width + job.x0) * 3;
+                    let source = row * row_bytes;
+                    gpu_rgb[destination..destination + row_bytes]
+                        .copy_from_slice(&rgb[source..source + row_bytes]);
+                }
                 Ok(())
             },
             &|| false,
@@ -798,25 +803,6 @@ mod tests {
             .map(|(gpu, cpu)| gpu.abs_diff(*cpu))
             .max()
             .unwrap_or(0);
-        let row_width_bytes = gpu_width * 3;
-        for band_y in (0..plan.height as usize).step_by(512) {
-            let band_end = (band_y + 512).min(plan.height as usize);
-            let mut nonzero_gpu_rows = 0usize;
-            let mut nonzero_cpu_rows = 0usize;
-            for y in band_y..band_end {
-                let start = y * row_width_bytes;
-                let end = start + row_width_bytes;
-                if gpu_rgb[start..end].iter().any(|&value| value != 0) {
-                    nonzero_gpu_rows += 1;
-                }
-                if cpu_rgb[start..end].iter().any(|&value| value != 0) {
-                    nonzero_cpu_rows += 1;
-                }
-            }
-            eprintln!(
-                "band {band_y}..{band_end}: gpu nonzero rows {nonzero_gpu_rows}, cpu nonzero rows {nonzero_cpu_rows}"
-            );
-        }
         let _ = std::fs::remove_dir_all(&directory);
         assert!(
             maximum_difference <= 2 && total_difference * 2 < gpu_rgb.len(),
