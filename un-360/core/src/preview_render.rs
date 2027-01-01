@@ -260,6 +260,9 @@ fn preview_plan(view: &View) -> Result<OutputPlan, ImageError> {
             width as f64 / (2.0 * (view.hfov_rad / 2.0).tan())
         }
         Projection::Cylindrical => width as f64 / view.hfov_rad,
+        Projection::Stereographic => {
+            width as f64 / (4.0 * (view.hfov_rad / 4.0).tan())
+        }
     };
     if !focal_px.is_finite() || focal_px <= 0.0 {
         return Err(ImageError::Resample(ResampleError::NoOutputPlan));

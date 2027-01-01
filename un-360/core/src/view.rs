@@ -275,12 +275,14 @@ pub struct View {
 }
 
 /// Output projection. Rectilinear preserves straight scene lines; cylindrical
-/// uses uniform longitude/latitude spacing, producing a cropped cylinder.
+/// uses uniform longitude/latitude spacing, producing a cropped cylinder;
+/// stereographic is conformal and remains finite beyond a hemisphere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Projection {
     #[default]
     Rectilinear,
     Cylindrical,
+    Stereographic,
 }
 
 impl Projection {
@@ -288,6 +290,7 @@ impl Projection {
         match self {
             Self::Rectilinear => "rectilinear",
             Self::Cylindrical => "cylindrical",
+            Self::Stereographic => "stereographic",
         }
     }
 
@@ -295,6 +298,7 @@ impl Projection {
         match label {
             "rectilinear" => Some(Self::Rectilinear),
             "cylindrical" => Some(Self::Cylindrical),
+            "stereographic" => Some(Self::Stereographic),
             _ => None,
         }
     }
@@ -331,6 +335,10 @@ impl View {
                 2.0 * ((self.hfov_rad / 2.0).tan() / self.aspect.ratio()).atan()
             }
             Projection::Cylindrical => self.hfov_rad / self.aspect.ratio(),
+            Projection::Stereographic => {
+                let quarter = (self.hfov_rad / 4.0).tan();
+                4.0 * (quarter / self.aspect.ratio()).atan()
+            }
         }
     }
 
@@ -338,6 +346,7 @@ impl View {
         let horizontal_valid = match self.projection {
             Projection::Rectilinear => self.hfov_rad < PI,
             Projection::Cylindrical => self.hfov_rad < 2.0 * PI,
+            Projection::Stereographic => self.hfov_rad < 2.0 * PI,
         };
         self.hfov_rad.is_finite()
             && self.hfov_rad > 0.0
@@ -364,6 +373,18 @@ impl View {
                     longitude.sin() * latitude.cos(),
                     latitude.sin(),
                     longitude.cos() * latitude.cos(),
+                )
+            }
+            Projection::Stereographic => {
+                let quarter = (self.hfov_rad / 4.0).tan();
+                let x = 2.0 * u * quarter;
+                let y = 2.0 * v * quarter / self.aspect.ratio();
+                let radius_squared = x * x + y * y;
+                let denominator = 4.0 + radius_squared;
+                Vec3::new(
+                    4.0 * x / denominator,
+                    4.0 * y / denominator,
+                    (4.0 - radius_squared) / denominator,
                 )
             }
         };
@@ -538,9 +559,13 @@ impl PanoGeometry {
         }
         let source_density = self.full_w / (2.0 * PI);
         let tangent_h = (view.hfov_rad / 2.0).tan();
+        let tangent_quarter = (view.hfov_rad / 4.0).tan();
         let (width_real, focal_denominator) = match view.projection {
             Projection::Rectilinear => (2.0 * source_density * tangent_h, 2.0 * tangent_h),
             Projection::Cylindrical => (source_density * view.hfov_rad, view.hfov_rad),
+            Projection::Stereographic => {
+                (4.0 * source_density * tangent_quarter, 4.0 * tangent_quarter)
+            }
         };
         if !width_real.is_finite() || width_real < 1.0 {
             return None;
@@ -622,6 +647,9 @@ impl PanoGeometry {
         let hfov = match projection {
             Projection::Rectilinear => 2.0 * (width / (2.0 * source_density)).atan(),
             Projection::Cylindrical => width / source_density,
+            Projection::Stereographic => {
+                4.0 * (width / (4.0 * source_density)).atan()
+            }
         };
         if hfov.is_finite() && hfov > 0.0 {
             Some(hfov)
@@ -814,6 +842,50 @@ mod tests {
             .is_none());
     }
 
+
+    #[test]
+    fn stereographic_plan_allows_hfov_over_180() {
+        let geometry = full_geometry();
+        let view = View::from_euler(0.0, 0.0, 0.0, 200.0_f64.to_radians(), Aspect::R16x9)
+            .with_projection(Projection::Stereographic);
+        let plan = geometry.plan_output(&view).expect("stereographic plan");
+        assert_eq!(plan.width, 6064);
+        assert_eq!(plan.height, 3411);
+        let source_density = geometry.full_w / (2.0 * PI);
+        assert!(plan.focal_px <= source_density * (1.0 + 1e-9));
+        approx(
+            view.vertical_fov_rad(),
+            4.0 * ((50.0_f64.to_radians()).tan() / (16.0 / 9.0)).atan(),
+            1e-12,
+        );
+        let direction = view.ray_dir(1.0, 0.0);
+        approx(direction.x / direction.z, 100.0_f64.to_radians().tan(), 1e-12);
+    }
+
+    #[test]
+    fn stereographic_maximum_hfov_is_limited_by_vertical_fov() {
+        let geometry = full_geometry();
+        let initial = hfov_from_35mm_equiv(24.0, Aspect::R16x9).unwrap();
+        let maximum = geometry.max_output_hfov(
+            Aspect::R16x9,
+            initial,
+            (359.99_f64).to_radians(),
+            Projection::Stereographic,
+        );
+        let expected = 4.0 * (16.0_f64 / 9.0).atan();
+        assert!(maximum > 200.0_f64.to_radians());
+        assert!(maximum < expected);
+        assert!(expected - maximum < 1e-6);
+        assert!(geometry
+            .plan_output(&View::from_euler(0.0, 0.0, 0.0, maximum, Aspect::R16x9)
+                .with_projection(Projection::Stereographic))
+            .is_some());
+        assert!(geometry
+            .plan_output(&View::from_euler(0.0, 0.0, 0.0, maximum + 1e-5, Aspect::R16x9)
+                .with_projection(Projection::Stereographic))
+            .is_none());
+    }
+
     #[test]
     fn square_plan_stays_square() {
         let geometry = full_geometry();
@@ -859,7 +931,11 @@ mod tests {
     fn native_detail_min_hfov_makes_the_preview_frame_one_to_one() {
         let geometry = full_geometry();
         let source_density = geometry.full_w / (2.0 * PI);
-        for projection in [Projection::Rectilinear, Projection::Cylindrical] {
+        for projection in [
+            Projection::Rectilinear,
+            Projection::Cylindrical,
+            Projection::Stereographic,
+        ] {
             let hfov = geometry
                 .native_detail_min_hfov(projection, 768)
                 .expect("native detail limit");

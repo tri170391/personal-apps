@@ -213,7 +213,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         ddx_dy = (dw_dy.x - dx * dot_dy) / length;
         ddy_dy = (dw_dy.y - dy * dot_dy) / length;
         ddz_dy = (dw_dy.z - dz * dot_dy) / length;
-    } else {
+    } else if (p.projection == 1u) {
         let longitude = x / focal;
         let latitude = y / focal;
         let sin_lon = sin(longitude);
@@ -238,6 +238,29 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         ddx_dy = p.o0.x * bx + p.o0.y * by + p.o0.z * bz;
         ddy_dy = p.o1.x * bx + p.o1.y * by + p.o1.z * bz;
         ddz_dy = p.o2.x * bx + p.o2.y * by + p.o2.z * bz;
+    } else {
+        let focal_squared = focal * focal;
+        let radius_squared = x * x + y * y;
+        let denominator = 4.0 * focal_squared + radius_squared;
+        let inverse = 1.0 / denominator;
+        let inverse_squared = inverse * inverse;
+        let local_x = 4.0 * focal * x * inverse;
+        let local_y = 4.0 * focal * y * inverse;
+        let local_z = (4.0 * focal_squared - radius_squared) * inverse;
+        dx = p.o0.x * local_x + p.o0.y * local_y + p.o0.z * local_z;
+        dy = p.o1.x * local_x + p.o1.y * local_y + p.o1.z * local_z;
+        dz = p.o2.x * local_x + p.o2.y * local_y + p.o2.z * local_z;
+        let derivative_xx = 4.0 * focal * (4.0 * focal_squared - x * x + y * y) * inverse_squared;
+        let derivative_yx = -8.0 * focal * x * y * inverse_squared;
+        let derivative_zx = -16.0 * focal_squared * x * inverse_squared;
+        let derivative_yy = 4.0 * focal * (4.0 * focal_squared + x * x - y * y) * inverse_squared;
+        let derivative_zy = -16.0 * focal_squared * y * inverse_squared;
+        ddx_dx = p.o0.x * derivative_xx + p.o0.y * derivative_yx + p.o0.z * derivative_zx;
+        ddy_dx = p.o1.x * derivative_xx + p.o1.y * derivative_yx + p.o1.z * derivative_zx;
+        ddz_dx = p.o2.x * derivative_xx + p.o2.y * derivative_yx + p.o2.z * derivative_zx;
+        ddx_dy = p.o0.x * derivative_yx + p.o0.y * derivative_yy + p.o0.z * derivative_zy;
+        ddy_dy = p.o1.x * derivative_yx + p.o1.y * derivative_yy + p.o1.z * derivative_zy;
+        ddz_dy = p.o2.x * derivative_yx + p.o2.y * derivative_yy + p.o2.z * derivative_zy;
     }
     var x_full = (atan2(dx, dz) / (2.0 * PI) + 0.5) * p.full_w;
     if (p.wraps == 1u) {
@@ -565,6 +588,7 @@ impl GpuExportWorker {
         let projection = match self.view.projection {
             Projection::Rectilinear => 0u32,
             Projection::Cylindrical => 1u32,
+            Projection::Stereographic => 2u32,
         };
         let mut bytes = Vec::with_capacity(PARAM_BYTES);
         push_f32(&mut bytes, self.plan.width as f32);

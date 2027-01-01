@@ -21,6 +21,7 @@ const DEFAULT_FOCAL_35MM: f64 = 24.0;
 const MIN_HFOV_DEG: f64 = 1.0;
 const MAX_HFOV_DEG: f64 = 179.99;
 const MAX_CYLINDRICAL_HFOV_DEG: f64 = 359.99;
+const MAX_STEREOGRAPHIC_HFOV_DEG: f64 = 359.99;
 
 #[derive(Debug, Clone)]
 pub struct EditorState {
@@ -141,6 +142,7 @@ fn max_exportable_hfov(geometry: &PanoGeometry, initial: &View) -> f64 {
     let hard_max_deg = match initial.projection {
         Projection::Rectilinear => MAX_HFOV_DEG,
         Projection::Cylindrical => MAX_CYLINDRICAL_HFOV_DEG,
+        Projection::Stereographic => MAX_STEREOGRAPHIC_HFOV_DEG,
     };
     geometry.max_output_hfov(
         initial.aspect,
@@ -242,8 +244,8 @@ fn parse_aspect_and_projection(spec: &str) -> Result<(Aspect, Projection), Strin
 }
 
 /// Open an editor session for a GPano JPEG. `aspect` is `16:9`, `4:3` or
-/// `1:1`, optionally followed by `|rectilinear` or `|cylindrical`. The
-/// centre of the available crop is the initial view.
+/// `1:1`, optionally followed by `|rectilinear`, `|cylindrical` or
+/// `|stereographic`. The centre of the available crop is the initial view.
 pub fn editor_open(path: String, aspect: String) -> EditorOpenResult {
     let (aspect, projection) = match parse_aspect_and_projection(&aspect) {
         Ok(parsed) => parsed,

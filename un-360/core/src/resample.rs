@@ -685,6 +685,26 @@ fn map_output_pixel(
             ]);
             (d[0], d[1], d[2], ddx[0], ddx[1], ddx[2], ddy[0], ddy[1], ddy[2])
         }
+        Projection::Stereographic => {
+            let radius_squared = x * x + y * y;
+            let denominator = 4.0 * focal * focal + radius_squared;
+            let inverse = 1.0 / denominator;
+            let inverse_squared = inverse * inverse;
+            let dx = 4.0 * focal * x * inverse;
+            let dy = 4.0 * focal * y * inverse;
+            let dz = (4.0 * focal * focal - radius_squared) * inverse;
+            (
+                dx,
+                dy,
+                dz,
+                4.0 * focal * (4.0 * focal * focal - x * x + y * y) * inverse_squared,
+                -8.0 * focal * x * y * inverse_squared,
+                -16.0 * focal * focal * x * inverse_squared,
+                -8.0 * focal * x * y * inverse_squared,
+                4.0 * focal * (4.0 * focal * focal + x * x - y * y) * inverse_squared,
+                -16.0 * focal * focal * y * inverse_squared,
+            )
+        }
     };
     let point = geometry.source_point_for_direction(crate::view::Vec3::new(dx, dy, dz))?;
 
@@ -880,6 +900,22 @@ mod tests {
         let geometry = full_geometry();
         let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9)
             .with_projection(crate::view::Projection::Cylindrical);
+        let source = LinearImage::constant(800, 400, [0.2, 0.5, 0.7]);
+        let output = render_ewa(&geometry, &view, &source).expect("render");
+        assert!(output.width > 0 && output.height > 0);
+        for pixel in &output.pixels {
+            approx(pixel[0] as f64, 0.2, 1e-5);
+            approx(pixel[1] as f64, 0.5, 1e-5);
+            approx(pixel[2] as f64, 0.7, 1e-5);
+        }
+    }
+
+
+    #[test]
+    fn stereographic_constant_source_produces_constant_output() {
+        let geometry = full_geometry();
+        let view = View::from_euler(0.0, 0.0, 0.0, 120.0_f64.to_radians(), Aspect::R16x9)
+            .with_projection(crate::view::Projection::Stereographic);
         let source = LinearImage::constant(800, 400, [0.2, 0.5, 0.7]);
         let output = render_ewa(&geometry, &view, &source).expect("render");
         assert!(output.width > 0 && output.height > 0);

@@ -57,8 +57,14 @@ class _EditorScreenState extends State<EditorScreen> {
   double _lastScale = 1.0;
 
   bool get _isCylindrical => widget.projection == 'cylindrical';
+  bool get _isStereographic => widget.projection == 'stereographic';
+  bool get _usesDirectFov => _isCylindrical || _isStereographic;
 
-  String get _projectionName => _isCylindrical ? 'Cylindrical' : 'Rectilinear';
+  String get _projectionName {
+    if (_isCylindrical) return 'Cylindrical';
+    if (_isStereographic) return 'Stereographic';
+    return 'Rectilinear';
+  }
 
   @override
   void initState() {
@@ -892,7 +898,9 @@ class _EditorScreenState extends State<EditorScreen> {
           Text(
             _isCylindrical
                 ? 'Export is a flat sRGB JPEG using a cropped cylindrical projection with uniform longitude/latitude spacing. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.'
-                : 'Export is a flat sRGB JPEG sized from center source density (max detail); the frame corners may be upsampled. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.',
+                : _isStereographic
+                    ? 'Export is a flat sRGB JPEG using a stereographic projection: conformal, finite beyond a hemisphere, and less edge-stretched than rectilinear, though it still stretches toward the edges. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.'
+                    : 'Export is a flat sRGB JPEG sized from center source density (max detail); the frame corners may be upsampled. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.',
             style: textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
               height: 1.35,
@@ -908,8 +916,8 @@ class _EditorScreenState extends State<EditorScreen> {
     ColorScheme scheme,
     TextTheme textTheme,
   ) {
-    if (_isCylindrical) {
-      return _buildCylindricalFovSection(context, scheme, textTheme);
+    if (_usesDirectFov) {
+      return _buildDirectFovSection(context, scheme, textTheme);
     }
     final minimum = _state.minFocal35Mm;
     final maximum = _state.maxFocal35Mm;
@@ -979,7 +987,7 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
-  Widget _buildCylindricalFovSection(
+  Widget _buildDirectFovSection(
     BuildContext context,
     ColorScheme scheme,
     TextTheme textTheme,
@@ -1000,28 +1008,28 @@ class _EditorScreenState extends State<EditorScreen> {
           style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
         ),
         Text(
-          'Cylindrical crop',
+          _isCylindrical ? 'Cylindrical crop' : 'Stereographic view',
           style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
         ),
         const SizedBox(height: 2),
         SliderTheme(
           data: _compactSliderTheme(context),
           child: Slider(
-            value: hasRange ? _cylindricalFovT() : 0.5,
+            value: hasRange ? _directFovT() : 0.5,
             min: 0,
             max: 1,
-            onChanged: hasRange ? _setCylindricalFov : null,
+            onChanged: hasRange ? _setDirectFov : null,
           ),
         ),
         Row(
           children: [
             Text(
-              'Wide',
+              'Narrow',
               style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
             const Spacer(),
             Text(
-              'Narrow',
+              'Wide',
               style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
@@ -1223,7 +1231,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _requestPreviewFrame();
   }
 
-  void _setCylindricalFov(double t) {
+  void _setDirectFov(double t) {
     final minimum = _state.minHfovDeg;
     final maximum = _state.maxHfovDeg;
     final current = _state.hfovDeg;
@@ -1243,7 +1251,7 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
-  double _cylindricalFovT() {
+  double _directFovT() {
     final minimum = _state.minHfovDeg;
     final maximum = _state.maxHfovDeg;
     final current = _state.hfovDeg;
@@ -1527,7 +1535,9 @@ class _EditorScreenState extends State<EditorScreen> {
                     Text(
                       _isCylindrical
                           ? 'Export uses the same orientation, focal length and aspect ratio as the preview, with uniform longitude/latitude spacing. A partial frame naturally has fewer pixels than the whole panorama.'
-                          : 'Export uses the same orientation, focal length and aspect ratio as the preview, sampled from center source density (max detail). A partial frame naturally has fewer pixels than the whole panorama; corners may be upsampled relative to the source.',
+                          : _isStereographic
+                              ? 'Export uses the same orientation, focal length and aspect ratio as the preview with a stereographic projection. It preserves local shapes and stays finite beyond a hemisphere, though the frame still stretches toward the edges. A partial frame naturally has fewer pixels than the whole panorama.'
+                              : 'Export uses the same orientation, focal length and aspect ratio as the preview, sampled from center source density (max detail). A partial frame naturally has fewer pixels than the whole panorama; corners may be upsampled relative to the source.',
                       style: textTheme.bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant,
                         height: 1.35,
@@ -1679,7 +1689,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           ],
                           const SizedBox(height: 8),
                           Text(
-                            'Approximate working data only; excludes the compressed source, JPEG encoder buffers and UI. With scratch available, output is rendered as 512 × 512 tiles into a raw temp file, then encoded in row order. Sources and outputs above 100 MP are refused by a fixed sanity limit, not a device-memory check. If a scratch file cannot be created, export falls back to holding the source in RAM and streaming rows. ${_isCylindrical ? 'Cylindrical output uses uniform longitude/latitude spacing.' : 'Output size uses center source density (max detail), so corners may be upsampled relative to the source.'}',
+                            'Approximate working data only; excludes the compressed source, JPEG encoder buffers and UI. With scratch available, output is rendered as 512 × 512 tiles into a raw temp file, then encoded in row order. Sources and outputs above 100 MP are refused by a fixed sanity limit, not a device-memory check. If a scratch file cannot be created, export falls back to holding the source in RAM and streaming rows. ${_isCylindrical ? 'Cylindrical output uses uniform longitude/latitude spacing.' : _isStereographic ? 'Stereographic output is conformal and stays finite beyond a hemisphere, though it still stretches toward the edges.' : 'Output size uses center source density (max detail), so corners may be upsampled relative to the source.'}',
                             style: textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
                               height: 1.35,

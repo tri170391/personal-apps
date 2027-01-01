@@ -12,7 +12,7 @@ import 'rust/api/source.dart';
 
 const _aspectLabels = ['16:9', '4:3', '1:1'];
 const _aspectKey = 'aspect';
-const _projectionLabels = ['rectilinear', 'cylindrical'];
+const _projectionLabels = ['rectilinear', 'cylindrical', 'stereographic'];
 const _projectionKey = 'projection';
 
 class OpenScreen extends StatefulWidget {
@@ -401,6 +401,7 @@ class _OpenScreenState extends State<OpenScreen> {
             segments: const [
               ButtonSegment(value: 'rectilinear', label: Text('Rectilinear')),
               ButtonSegment(value: 'cylindrical', label: Text('Cylindrical')),
+              ButtonSegment(value: 'stereographic', label: Text('Stereo')),
             ],
             selected: {_projection},
             onSelectionChanged: _busy
@@ -417,7 +418,7 @@ class _OpenScreenState extends State<OpenScreen> {
           ),
           const SizedBox(height: 10),
           Text(
-            'Rectilinear is the normal flat-photo projection. Cylindrical uses uniform longitude/latitude spacing for a cropped panoramic strip. The projection is fixed for this edit; change it here by returning to this screen.',
+            'Rectilinear is the normal flat-photo projection. Cylindrical uses uniform longitude/latitude spacing for a cropped panoramic strip. Stereographic (Stereo) is a conformal wide-angle projection that stays finite beyond a hemisphere. The projection is fixed for this edit; change it here by returning to this screen.',
             style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.35),
           ),
           const SizedBox(height: 22),
