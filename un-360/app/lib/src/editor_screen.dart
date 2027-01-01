@@ -468,6 +468,19 @@ class _EditorScreenState extends State<EditorScreen> {
               style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
             ),
           ),
+          Tooltip(
+            message: 'Reset horizon to the source metadata default',
+            child: TextButton(
+              onPressed: _exporting ? null : _resetHorizon,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 36),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('Reset'),
+            ),
+          ),
         ],
       ),
     );
@@ -963,6 +976,17 @@ class _EditorScreenState extends State<EditorScreen> {
       editorSetHorizon(
         sessionId: widget.sessionId,
         correctionDeg: value,
+      ),
+    );
+  }
+
+  void _resetHorizon() {
+    if (_exporting) return;
+    final initial = widget.summary.horizonBarDeg;
+    _apply(
+      editorSetHorizon(
+        sessionId: widget.sessionId,
+        correctionDeg: initial.isFinite ? initial : 0.0,
       ),
     );
   }
