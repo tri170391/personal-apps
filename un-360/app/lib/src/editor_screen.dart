@@ -1164,7 +1164,13 @@ class _EditorScreenState extends State<EditorScreen> {
                             scheme,
                             textTheme,
                             'Source scratch',
-                            'up to ~${_formatMegabytes(sourceBytes)} on disk',
+                            'up to ~${_formatMegabytes(sourceBytes)} of needed 512 px tiles on disk',
+                          ),
+                          _infoRow(
+                            scheme,
+                            textTheme,
+                            'Output scratch',
+                            '~${_formatMegabytes(outputBytes)} raw tiles on disk',
                           ),
                           if (resourceWarning != null) ...[
                             const SizedBox(height: 8),
@@ -1189,9 +1195,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           ],
                           const SizedBox(height: 8),
                           Text(
-                            _isCylindrical
-                                ? 'Approximate working data only; excludes the compressed source, JPEG encoder buffers and UI. Output is streamed, so its raw size is a volume estimate, not a retained buffer. Sources and outputs above 100 MP are refused by a fixed sanity limit, not a device-memory check. Cylindrical output uses uniform longitude/latitude spacing. If a scratch file cannot be created, export falls back to holding the source in RAM.'
-                                : 'Approximate working data only; excludes the compressed source, JPEG encoder buffers and UI. Output is streamed, so its raw size is a volume estimate, not a retained buffer. Sources and outputs above 100 MP are refused by a fixed sanity limit, not a device-memory check. Output size uses center source density (max detail), so corners may be upsampled relative to the source. If a scratch file cannot be created, export falls back to holding the source in RAM.',
+                            'Approximate working data only; excludes the compressed source, JPEG encoder buffers and UI. With scratch available, output is rendered as 512 × 512 tiles into a raw temp file, then encoded in row order. Sources and outputs above 100 MP are refused by a fixed sanity limit, not a device-memory check. If a scratch file cannot be created, export falls back to holding the source in RAM and streaming rows. ${_isCylindrical ? 'Cylindrical output uses uniform longitude/latitude spacing.' : 'Output size uses center source density (max detail), so corners may be upsampled relative to the source.'}',
                             style: textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
                               height: 1.35,

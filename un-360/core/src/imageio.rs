@@ -1980,6 +1980,38 @@ mod tests {
     }
 
     #[test]
+    fn tiled_export_cancellation_removes_source_and_output_scratch() {
+        let geometry = geometry_for(320, 160);
+        let view = View::from_euler(0.0, 0.0, 0.0, 90.0_f64.to_radians(), Aspect::R16x9);
+        let source = LinearImage::constant(320, 160, [0.2, 0.5, 0.8]);
+        let jpeg = encode_jpeg_v1(&source).unwrap();
+        let directory = scratch_test_dir("tiled-cancel");
+        let stop = AtomicBool::new(false);
+        let mut calls = 0;
+        let mut progress = |fraction: f32| {
+            calls += 1;
+            if fraction > 0.3 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        };
+        let cancel = || stop.load(Ordering::Relaxed);
+        let error = export_jpeg_with_progress_scratch(
+            &geometry,
+            &view,
+            &jpeg,
+            Some(&directory),
+            &mut progress,
+            &cancel,
+        )
+        .expect_err("tiled export should stop when cancelled");
+        assert!(matches!(error, ImageError::Cancelled));
+        assert!(calls > 3);
+        assert!(stop.load(Ordering::Relaxed));
+        assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
     fn linear_tile_cache_matches_full_conversion_across_tiles() {
         use crate::resample::LinearSource as _;
 
