@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   gpu:
-    runs-on: macos-latest
+    runs-on: macos-13
     timeout-minutes: 40
     steps:
       - name: Checkout repository
