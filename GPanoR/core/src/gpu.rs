@@ -359,15 +359,31 @@ mod tests {
         assert_eq!((gpu.width, gpu.height), (cpu.width, cpu.height));
         let mut max_difference = 0u32;
         let mut sum_difference = 0u64;
-        for (left, right) in cpu.pixels.iter().zip(gpu.pixels.iter()) {
+        let mut large_differences = 0u32;
+        let mut extreme_differences = 0u32;
+        let mut examples: Vec<(u32, u32, u8, u8)> = Vec::new();
+        for (pixel, (left, right)) in cpu.pixels.iter().zip(gpu.pixels.iter()).enumerate() {
             for channel in 0..3 {
                 let difference = u32::from(left[channel].abs_diff(right[channel]));
                 max_difference = max_difference.max(difference);
                 sum_difference += u64::from(difference);
+                if difference > 8 {
+                    large_differences += 1;
+                    if examples.len() < 12 {
+                        let x = pixel as u32 % cpu.width;
+                        let y = pixel as u32 / cpu.width;
+                        examples.push((x, y, left[channel], right[channel]));
+                    }
+                }
+                if difference >= 128 {
+                    extreme_differences += 1;
+                }
             }
         }
         let mean = sum_difference as f64 / (cpu.pixels.len() as f64 * 3.0);
-        eprintln!("GPU/CPU parity: max={max_difference} mean={mean:.6}");
+        eprintln!(
+            "GPU/CPU parity: max={max_difference} mean={mean:.6} >8={large_differences} >=128={extreme_differences} examples={examples:?}"
+        );
         assert!(max_difference <= 8, "GPU/CPU max difference {max_difference}");
         assert!(mean <= 0.5, "GPU/CPU mean difference {mean}");
     }
