@@ -41,8 +41,10 @@ class _EditorScreenState extends State<EditorScreen> {
   late EditorState _state;
   ui.Image? _image;
   ui.Image? _frame;
-  Timer? _previewTimer;
   int _previewGeneration = 0;
+  int _previewEpoch = 0;
+  bool _previewInFlight = false;
+  bool _previewPending = false;
   List<FootprintPoint> _footprint = const <FootprintPoint>[];
   bool _loading = true;
   String? _error;
@@ -63,7 +65,6 @@ class _EditorScreenState extends State<EditorScreen> {
 
   @override
   void dispose() {
-    _previewTimer?.cancel();
     _image?.dispose();
     _frame?.dispose();
     editorClose(sessionId: widget.sessionId);
@@ -81,8 +82,11 @@ class _EditorScreenState extends State<EditorScreen> {
   Future<void> _loadAssets() async {
     try {
       final directory = await getTemporaryDirectory();
-      _previewTimer?.cancel();
+      _previewEpoch += 1;
       _previewGeneration = 0;
+      _previewInFlight = false;
+      _previewPending = false;
+      final epoch = _previewEpoch;
       final texture = await editorPreviewAttach(
         sessionId: widget.sessionId,
         maxEdge: 2048,
@@ -99,6 +103,10 @@ class _EditorScreenState extends State<EditorScreen> {
         sessionId: widget.sessionId,
         generation: BigInt.one,
       );
+      if (!mounted || epoch != _previewEpoch) {
+        image.dispose();
+        return;
+      }
       if (frame.error != null) {
         image.dispose();
         throw StateError(frame.error!);
@@ -108,7 +116,7 @@ class _EditorScreenState extends State<EditorScreen> {
         throw StateError('The preview frame is empty.');
       }
       final frameImage = await _decodeRgba(frame.rgba, frame.width, frame.height);
-      if (!mounted) {
+      if (!mounted || epoch != _previewEpoch) {
         image.dispose();
         frameImage.dispose();
         return;
@@ -146,29 +154,40 @@ class _EditorScreenState extends State<EditorScreen> {
     return completer.future;
   }
 
-  void _schedulePreviewFrame() {
-    _previewTimer?.cancel();
+  void _requestPreviewFrame() {
+    _previewPending = true;
+    _pumpPreviewFrame();
+  }
+
+  void _pumpPreviewFrame() {
+    if (!mounted || _previewInFlight || !_previewPending || _loading) return;
+    _previewPending = false;
     final generation = _previewGeneration + 1;
     _previewGeneration = generation;
-    _previewTimer = Timer(const Duration(milliseconds: 50), () {
-      _renderPreviewFrame(BigInt.from(generation));
+    final epoch = _previewEpoch;
+    _previewInFlight = true;
+    _renderPreviewFrame(BigInt.from(generation), epoch).whenComplete(() {
+      if (epoch == _previewEpoch) {
+        _previewInFlight = false;
+        if (mounted && _previewPending) _pumpPreviewFrame();
+      }
     });
   }
 
-  Future<void> _renderPreviewFrame(BigInt generation) async {
-    if (!mounted || generation != BigInt.from(_previewGeneration)) return;
+  Future<void> _renderPreviewFrame(BigInt generation, int epoch) async {
+    if (!mounted || epoch != _previewEpoch) return;
     final result = await editorPreviewFrame(
       sessionId: widget.sessionId,
       generation: generation,
     );
-    if (!mounted || generation != BigInt.from(_previewGeneration)) return;
+    if (!mounted || epoch != _previewEpoch) return;
     if (result.error != null) {
       debugPrint('Un-360 preview frame unavailable: ${result.error}');
       return;
     }
     if (result.width <= 0 || result.height <= 0 || result.rgba.isEmpty) return;
     final image = await _decodeRgba(result.rgba, result.width, result.height);
-    if (!mounted || generation != BigInt.from(_previewGeneration)) {
+    if (!mounted || epoch != _previewEpoch) {
       image.dispose();
       return;
     }
@@ -953,7 +972,7 @@ class _EditorScreenState extends State<EditorScreen> {
       _state = state;
       _footprint = footprint;
     });
-    _schedulePreviewFrame();
+    _requestPreviewFrame();
   }
 
   void _setCylindricalFov(double t) {
