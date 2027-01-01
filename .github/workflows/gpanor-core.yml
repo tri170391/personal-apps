@@ -55,3 +55,22 @@ jobs:
 
       - name: Profile smoke test
         run: cargo run --locked --manifest-path GPanoR/Cargo.toml -p gpanor-cli -- profile
+
+  core-windows:
+    name: Test GPanoR core and CLI on Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: GPanoR -> target
+
+      - name: Tests
+        run: cargo test --locked --manifest-path GPanoR/Cargo.toml --workspace --all-targets
