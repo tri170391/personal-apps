@@ -572,7 +572,7 @@ impl PanoGeometry {
     }
 
     /// Largest horizontal FOV whose output plan still exists, using a known
-    /// valid initial field of view and a fixed guard below 180 degrees.
+    /// valid initial field of view and a caller-supplied hard guard.
     /// Orientation does not affect output planning, so a neutral orientation
     /// is used for the probes. `initial_hfov_rad` must already plan.
     pub fn max_output_hfov(
@@ -580,8 +580,11 @@ impl PanoGeometry {
         aspect: Aspect,
         initial_hfov_rad: f64,
         hard_max_rad: f64,
+        projection: Projection,
     ) -> f64 {
-        let view = |hfov_rad| View::from_euler(0.0, 0.0, 0.0, hfov_rad, aspect);
+        let view = |hfov_rad| {
+            View::from_euler(0.0, 0.0, 0.0, hfov_rad, aspect).with_projection(projection)
+        };
         if self.plan_output(&view(hard_max_rad)).is_some() {
             return hard_max_rad;
         }
@@ -768,6 +771,7 @@ mod tests {
             Aspect::R16x9,
             initial,
             (359.99_f64).to_radians(),
+            Projection::Cylindrical,
         );
         assert!(maximum > 180.0_f64.to_radians());
         assert!(maximum < 359.99_f64.to_radians());
@@ -807,7 +811,7 @@ mod tests {
         assert!(geometry
             .plan_output(&View::from_euler(0.0, 0.0, 0.0, hard_max, Aspect::R16x9))
             .is_some());
-        let maximum = geometry.max_output_hfov(Aspect::R16x9, initial, hard_max);
+        let maximum = geometry.max_output_hfov(Aspect::R16x9, initial, hard_max, Projection::Rectilinear);
         assert_eq!(maximum, hard_max);
     }
 
@@ -817,7 +821,7 @@ mod tests {
         let initial = hfov_from_35mm_equiv(24.0, Aspect::R16x9).unwrap();
         let hard_max = 179.99_f64.to_radians();
         assert_eq!(
-            geometry.max_output_hfov(Aspect::R16x9, initial, hard_max),
+            geometry.max_output_hfov(Aspect::R16x9, initial, hard_max, Projection::Rectilinear),
             hard_max
         );
     }

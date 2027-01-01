@@ -140,6 +140,7 @@ fn max_exportable_hfov(geometry: &PanoGeometry, initial: &View) -> f64 {
         initial.aspect,
         initial.hfov_rad,
         hard_max_deg.to_radians(),
+        initial.projection,
     )
 }
 
