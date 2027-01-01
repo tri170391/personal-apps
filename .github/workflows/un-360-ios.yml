@@ -36,6 +36,10 @@ jobs:
         with:
           targets: aarch64-apple-ios
 
+      - name: Run hardware GPU parity tests
+        working-directory: un-360/core
+        run: cargo test gpu_ewa -- --nocapture
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
