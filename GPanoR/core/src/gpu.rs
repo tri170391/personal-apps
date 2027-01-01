@@ -38,7 +38,8 @@ impl fmt::Display for GpuError {
 impl std::error::Error for GpuError {}
 
 /// Render the final crop with the default GPU policy: a hardware adapter that
-/// can hold the source/output buffers. Software adapters are not used here.
+/// can hold each tile's source window and output buffer. Software adapters are
+/// not used here.
 pub fn render_gpu_ewa(
     profile: &TemplateProfile,
     source: &LinearImage,
@@ -85,7 +86,7 @@ fn render_gpu_ewa_with_options(
     let max_tile_w = tiles.iter().map(|tile| tile.width).max().unwrap_or(0);
     let max_tile_h = tiles.iter().map(|tile| tile.height).max().unwrap_or(0);
     let lut_bytes = EWA_LUT_SIZE as u64 * 4;
-    let params_bytes = 96u64;
+    let params_bytes = std::mem::size_of::<[[f32; 4]; 6]>() as u64;
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
