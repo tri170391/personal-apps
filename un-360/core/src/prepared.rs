@@ -570,8 +570,8 @@ mod tests {
 
     #[test]
     fn prepared_reader_feeds_ewa_and_matches_full_linear_reference() {
-        let width = 96usize;
-        let height = 48usize;
+        let width = 320usize;
+        let height = 160usize;
         let mut image = LinearImage::new(width, height);
         for y in 0..height {
             for x in 0..width {
