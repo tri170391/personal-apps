@@ -303,7 +303,7 @@ pub fn export_jpeg_prepared_auto(
         .plan_output(view)
         .ok_or(ImageError::Resample(ResampleError::NoOutputPlan))?;
     validate_output_dimensions(plan.width, plan.height)?;
-    let prepared = Arc::new(PreparedSource::from_jpeg(geometry, source_jpeg, scratch_dir)?);
+    let prepared = PreparedSource::from_jpeg(geometry, source_jpeg, scratch_dir)?;
     if cancelled() {
         return Err(ImageError::Cancelled);
     }
