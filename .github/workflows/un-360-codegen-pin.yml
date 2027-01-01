@@ -1,0 +1,44 @@
+name: Un-360 codegen pin
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Flutter 3.50.4
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.4"
+          cache: true
+
+      - name: Install flutter_rust_bridge_codegen 2.13.0
+        run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+
+      - name: Generate bindings
+        working-directory: un-360/app
+        run: |
+          flutter pub get
+          flutter_rust_bridge_codegen generate
+
+      - name: Upload generated bindings
+        uses: actions/upload-artifact@v4
+        with:
+          name: un-360-generated-bindings
+          path: |
+            un-360/app/lib/src/rust/**
+            un-360/app/rust/src/frb_generated.rs
+          if-no-files-found: error
+          retention-days: 7

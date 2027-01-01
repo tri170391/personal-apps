@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use crate::auto_render::{render_auto, AutoRenderError};
+use crate::auto_render::{render_auto, AutoRenderError, RenderBackendReport};
 use crate::gpano::PanoGeometry;
 use crate::imageio::{
     finish_jpeg_encoder_v1, linear_to_srgb8, start_jpeg_encoder_v1, validate_output_dimensions,
@@ -294,7 +294,7 @@ pub fn export_jpeg_prepared_auto(
     scratch_dir: &Path,
     progress: &mut dyn FnMut(f32),
     cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<u8>, ImageError> {
+) -> Result<(Vec<u8>, RenderBackendReport), ImageError> {
     if cancelled() {
         return Err(ImageError::Cancelled);
     }
@@ -320,7 +320,7 @@ pub fn export_jpeg_prepared_auto(
         },
     );
     match outcome {
-        Ok((encoded, _report)) => Ok(encoded),
+        Ok((encoded, report)) => Ok((encoded, report)),
         Err(AutoRenderError::Cancelled) => Err(ImageError::Cancelled),
         Err(AutoRenderError::Failed {
             gpu_reason,

@@ -14,6 +14,7 @@ use un360_core::{
     focal_35mm_equiv_from_hfov, hfov_from_35mm_equiv, Aspect, PanoGeometry, PreviewSource,
     Projection, SourcePoint, View,
 };
+use un360_core::gpu::GpuAdapterInfo;
 use crate::api::preview::PreviewTexture;
 
 const DEFAULT_FOCAL_35MM: f64 = 24.0;
@@ -812,6 +813,15 @@ pub struct ExportStatus {
     pub height: u32,
     pub byte_len: u32,
     pub suggested_name: String,
+    pub backend: Option<String>,
+    pub gpu_name: Option<String>,
+    pub gpu_backend: Option<String>,
+    pub gpu_device_type: Option<String>,
+    pub gpu_driver: Option<String>,
+    pub gpu_driver_info: Option<String>,
+    pub gpu_vendor_id: Option<u32>,
+    pub gpu_device_id: Option<u32>,
+    pub fallback_reason: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -831,6 +841,34 @@ struct ExportJobState {
     height: u32,
     byte_len: u32,
     suggested_name: String,
+    backend: Option<String>,
+    gpu_name: Option<String>,
+    gpu_backend: Option<String>,
+    gpu_device_type: Option<String>,
+    gpu_driver: Option<String>,
+    gpu_driver_info: Option<String>,
+    gpu_vendor_id: Option<u32>,
+    gpu_device_id: Option<u32>,
+    fallback_reason: Option<String>,
+}
+
+fn record_export_backend(
+    state: &Arc<Mutex<ExportJobState>>,
+    backend: &str,
+    gpu: Option<&GpuAdapterInfo>,
+    fallback_reason: Option<String>,
+) {
+    if let Ok(mut current) = state.lock() {
+        current.backend = Some(backend.to_string());
+        current.gpu_name = gpu.map(|info| info.name.clone());
+        current.gpu_backend = gpu.map(|info| info.backend.clone());
+        current.gpu_device_type = gpu.map(|info| info.device_type.clone());
+        current.gpu_driver = gpu.map(|info| info.driver.clone());
+        current.gpu_driver_info = gpu.map(|info| info.driver_info.clone());
+        current.gpu_vendor_id = gpu.map(|info| info.vendor_id);
+        current.gpu_device_id = gpu.map(|info| info.device_id);
+        current.fallback_reason = fallback_reason;
+    }
 }
 
 struct ExportJob {
@@ -900,6 +938,15 @@ pub fn editor_export_start(session_id: u32, output_path: String) -> ExportStartR
         height: plan.height,
         byte_len: 0,
         suggested_name: suggested_name.clone(),
+        backend: None,
+        gpu_name: None,
+        gpu_backend: None,
+        gpu_device_type: None,
+        gpu_driver: None,
+        gpu_driver_info: None,
+        gpu_vendor_id: None,
+        gpu_device_id: None,
+        fallback_reason: None,
     }));
     let cancel = Arc::new(AtomicBool::new(false));
     if let Ok(mut jobs) = export_jobs().lock() {
@@ -978,23 +1025,43 @@ pub fn editor_export_start(session_id: u32, output_path: String) -> ExportStartR
             // established streaming path as a compatibility fallback during
             // migration; cancellation still stops both paths.
             let rendered: Result<Vec<u8>, String> = match prepared {
-                Ok(encoded) => Ok(encoded),
+                Ok((encoded, report)) => {
+                    record_export_backend(
+                        &job_state,
+                        if report.used_gpu { "gpu" } else { "cpu" },
+                        report.gpu.as_ref(),
+                        report.fallback_reason,
+                    );
+                    Ok(encoded)
+                }
                 Err(prepared_error) if cancel.load(Ordering::Relaxed) => {
                     Err(prepared_error.to_string())
                 }
                 Err(prepared_error) => {
                     update("Fallback render", 0.05);
-                    export_jpeg_with_progress_scratch(
+                    let prepared_reason = prepared_error.to_string();
+                    let legacy = export_jpeg_with_progress_scratch(
                         &geometry,
                         &view,
                         &bytes,
                         Some(scratch_dir),
                         &mut progress,
                         &|| cancel.load(Ordering::Relaxed),
-                    )
-                    .map_err(|legacy_error| {
-                        prepared_error.to_string() + "; fallback: " + &legacy_error.to_string()
-                    })
+                    );
+                    match legacy {
+                        Ok(encoded) => {
+                            record_export_backend(
+                                &job_state,
+                                "legacy",
+                                None,
+                                Some(format!("prepared path failed: {prepared_reason}")),
+                            );
+                            Ok(encoded)
+                        }
+                        Err(legacy_error) => Err(format!(
+                            "{prepared_reason}; fallback: {legacy_error}"
+                        )),
+                    }
                 }
             };
             let encoded = match rendered {
@@ -1095,6 +1162,15 @@ pub fn editor_export_status(job_id: u32) -> ExportStatusResult {
             height: state.height,
             byte_len: state.byte_len,
             suggested_name: state.suggested_name.clone(),
+            backend: state.backend.clone(),
+            gpu_name: state.gpu_name.clone(),
+            gpu_backend: state.gpu_backend.clone(),
+            gpu_device_type: state.gpu_device_type.clone(),
+            gpu_driver: state.gpu_driver.clone(),
+            gpu_driver_info: state.gpu_driver_info.clone(),
+            gpu_vendor_id: state.gpu_vendor_id,
+            gpu_device_id: state.gpu_device_id,
+            fallback_reason: state.fallback_reason.clone(),
         }),
         error: None,
     }

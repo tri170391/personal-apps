@@ -48,6 +48,7 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _previewPending = false;
   bool _showGrid = true;
   _PreviewDiagnostics? _previewDiagnostics;
+  _ExportDiagnostics? _lastExportDiagnostics;
   String? _lastPreviewError;
   List<FootprintPoint> _footprint = const <FootprintPoint>[];
   bool _loading = true;
@@ -400,7 +401,6 @@ class _EditorScreenState extends State<EditorScreen> {
     return Column(
       children: [
         _buildTopBar(context, scheme),
-        _buildPreviewStatusBar(context, scheme),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
@@ -523,110 +523,74 @@ class _EditorScreenState extends State<EditorScreen> {
             icon: Icon(_showGrid ? Icons.grid_on : Icons.grid_off),
           ),
           const SizedBox(width: 4),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: scheme.secondaryContainer,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              'LIVE',
-              style: textTheme.labelSmall?.copyWith(
-                color: scheme.onSecondaryContainer,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.0,
-              ),
-            ),
-          ),
+          _buildPreviewModeButton(context),
         ],
       ),
     );
   }
 
-  Widget _buildPreviewStatusBar(BuildContext context, ColorScheme scheme) {
+  Widget _buildPreviewModeButton(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final info = _previewDiagnostics;
     final error = _lastPreviewError;
-    final usedGpu = info?.usedGpu ?? false;
-    final IconData icon;
     final Color background;
     final Color foreground;
-    final String title;
-    String detail;
+    final String label;
+    final String tooltip;
     if (info == null) {
-      icon = Icons.hourglass_top;
-      background = scheme.surfaceContainerLow;
-      foreground = scheme.onSurfaceVariant;
-      title = 'Preview mode';
-      detail = 'Detecting render backend…';
+      background = const Color(0xFF5F6368);
+      foreground = Colors.white;
+      label = '…';
+      tooltip = 'Preview backend: detecting';
     } else if (error != null) {
-      icon = Icons.warning_amber_rounded;
-      background = scheme.errorContainer;
-      foreground = scheme.onErrorContainer;
-      title = usedGpu ? 'Preview · GPU · error' : 'Preview · CPU fallback · error';
-      detail = error;
-    } else if (usedGpu) {
-      icon = Icons.memory;
-      background = scheme.secondaryContainer;
-      foreground = scheme.onSecondaryContainer;
-      title = 'Preview · GPU';
-      detail = [
-        if (info.gpuBackend != null && info.gpuBackend!.isNotEmpty) info.gpuBackend!,
-        if (info.gpuName != null && info.gpuName!.isNotEmpty) info.gpuName!,
-      ].join(' · ');
-      if (detail.isEmpty) detail = 'GPU scheduler active';
+      background = const Color(0xFFC62828);
+      foreground = Colors.white;
+      label = 'ERR';
+      tooltip = 'Preview error. Tap for diagnostics.';
+    } else if (info.usedGpu) {
+      background = const Color(0xFF2E7D32);
+      foreground = Colors.white;
+      label = 'GPU';
+      tooltip = 'Preview backend: GPU accelerator. Tap for diagnostics.';
     } else {
-      icon = Icons.computer;
-      background = scheme.surfaceContainerHighest;
-      foreground = scheme.onSurfaceVariant;
-      title = 'Preview · CPU fallback';
-      detail = info.fallbackReason?.trim() ?? '';
-      if (detail.isEmpty) detail = 'GPU backend unavailable';
+      background = const Color(0xFFF9A825);
+      foreground = Colors.black87;
+      label = 'CPU';
+      tooltip = 'Preview backend: CPU fallback. Tap for diagnostics.';
     }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 8, 4),
+    return Tooltip(
+      message: tooltip,
       child: Material(
         color: background,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(999),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: _showPreviewDiagnostics,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 6, 2, 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: 16, color: foreground),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.labelMedium?.copyWith(
-                          color: foreground,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        detail,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.labelSmall?.copyWith(
-                          color: foreground.withValues(alpha: 0.82),
-                        ),
-                      ),
-                    ],
-                  ),
+                Icon(
+                  error != null
+                      ? Icons.warning_amber_rounded
+                      : info == null
+                          ? Icons.hourglass_top
+                          : info.usedGpu
+                              ? Icons.memory
+                              : Icons.computer,
+                  size: 14,
+                  color: foreground,
                 ),
-                IconButton(
-                  onPressed: _copyPreviewDiagnostics,
-                  tooltip: 'Copy preview diagnostics',
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(Icons.copy_all, size: 18, color: foreground),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  maxLines: 1,
+                  style: textTheme.labelSmall?.copyWith(
+                    color: foreground,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                  ),
                 ),
               ],
             ),
@@ -642,7 +606,7 @@ class _EditorScreenState extends State<EditorScreen> {
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Preview diagnostics'),
+          title: const Text('Render diagnostics'),
           content: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
             child: SingleChildScrollView(
@@ -675,15 +639,6 @@ class _EditorScreenState extends State<EditorScreen> {
       },
     );
     if (copied == true && mounted) {
-      _showMessage('Preview diagnostics copied.');
-    }
-  }
-
-  Future<void> _copyPreviewDiagnostics() async {
-    await Clipboard.setData(
-      ClipboardData(text: _buildPreviewDiagnosticsText()),
-    );
-    if (mounted) {
       _showMessage('Preview diagnostics copied.');
     }
   }
@@ -735,6 +690,7 @@ class _EditorScreenState extends State<EditorScreen> {
       );
     }
     buffer.writeln('requested_source_max_edge: 2048');
+    buffer.writeln('backend_policy: shared auto (GPU-first, CPU fallback)');
     buffer.writeln('projection: ${widget.projection}');
     buffer.writeln('framing_grid: ${_showGrid ? 'on' : 'off'}');
     buffer.writeln('aspect: ${_state.aspect}');
@@ -744,6 +700,34 @@ class _EditorScreenState extends State<EditorScreen> {
     buffer.writeln('view_pitch_deg: ${_state.pitchDeg.toStringAsFixed(2)}');
     buffer.writeln('horizon_bar_deg: ${_state.horizonBarDeg.toStringAsFixed(2)}');
     buffer.writeln('export_output: ${_state.outputW} × ${_state.outputH} px');
+    final export = _lastExportDiagnostics;
+    if (export != null) {
+      buffer.writeln('last_export_mode: ${export.backend ?? 'unknown'}');
+      if (export.gpuName != null || export.gpuBackend != null) {
+        buffer.writeln('last_export_gpu_adapter: ${export.gpuName ?? 'unknown'}');
+        buffer.writeln('last_export_gpu_backend: ${export.gpuBackend ?? 'unknown'}');
+        buffer.writeln(
+          'last_export_gpu_device_type: ${export.gpuDeviceType ?? 'unknown'}',
+        );
+        buffer.writeln('last_export_gpu_driver: ${export.gpuDriver ?? 'unknown'}');
+        buffer.writeln(
+          'last_export_gpu_driver_info: ${export.gpuDriverInfo ?? 'unknown'}',
+        );
+        buffer.writeln(
+          'last_export_gpu_vendor_id: ${export.gpuVendorId ?? 'unknown'}',
+        );
+        buffer.writeln(
+          'last_export_gpu_device_id: ${export.gpuDeviceId ?? 'unknown'}',
+        );
+      }
+      if (export.fallbackReason != null && export.fallbackReason!.isNotEmpty) {
+        buffer.writeln(
+          'last_export_fallback_reason: ${export.fallbackReason}',
+        );
+      }
+    } else {
+      buffer.writeln('last_export_mode: none');
+    }
     if (_lastPreviewError != null) {
       buffer.writeln('last_frame_error: $_lastPreviewError');
     }
@@ -1406,6 +1390,12 @@ class _EditorScreenState extends State<EditorScreen> {
         _showMessage(outcome.error ?? 'The export failed.');
         return;
       }
+      final exportDiagnostics = _ExportDiagnostics.fromStatus(status);
+      if (exportDiagnostics.backend != null) {
+        setState(() {
+          _lastExportDiagnostics = exportDiagnostics;
+        });
+      }
       if (status.cancelled) {
         _showMessage('Export cancelled.');
         return;
@@ -1425,7 +1415,7 @@ class _EditorScreenState extends State<EditorScreen> {
       final saved = await _saveExport(outputPath, fileName);
       if (!mounted) return;
       if (saved) {
-        _showMessage('Saved flattened JPEG.');
+        _showMessage('Saved flattened JPEG${_exportBackendSuffix(status)}.');
       } else {
         _showMessage('Save cancelled.');
       }
@@ -1452,6 +1442,19 @@ class _EditorScreenState extends State<EditorScreen> {
           _exporting = false;
         });
       }
+    }
+  }
+
+  String _exportBackendSuffix(ExportStatus status) {
+    switch (status.backend) {
+      case 'gpu':
+        return ' · GPU';
+      case 'cpu':
+        return ' · CPU fallback';
+      case 'legacy':
+        return ' · legacy fallback';
+      default:
+        return '';
     }
   }
 
@@ -1831,4 +1834,42 @@ class _PreviewDiagnostics {
   final int sourceHeight;
 
   bool get usedGpu => mode == 'gpu';
+}
+
+class _ExportDiagnostics {
+  const _ExportDiagnostics({
+    this.backend,
+    this.gpuName,
+    this.gpuBackend,
+    this.gpuDeviceType,
+    this.gpuDriver,
+    this.gpuDriverInfo,
+    this.gpuVendorId,
+    this.gpuDeviceId,
+    this.fallbackReason,
+  });
+
+  factory _ExportDiagnostics.fromStatus(ExportStatus status) {
+    return _ExportDiagnostics(
+      backend: status.backend,
+      gpuName: status.gpuName,
+      gpuBackend: status.gpuBackend,
+      gpuDeviceType: status.gpuDeviceType,
+      gpuDriver: status.gpuDriver,
+      gpuDriverInfo: status.gpuDriverInfo,
+      gpuVendorId: status.gpuVendorId,
+      gpuDeviceId: status.gpuDeviceId,
+      fallbackReason: status.fallbackReason,
+    );
+  }
+
+  final String? backend;
+  final String? gpuName;
+  final String? gpuBackend;
+  final String? gpuDeviceType;
+  final String? gpuDriver;
+  final String? gpuDriverInfo;
+  final int? gpuVendorId;
+  final int? gpuDeviceId;
+  final String? fallbackReason;
 }
