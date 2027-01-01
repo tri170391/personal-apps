@@ -408,6 +408,36 @@ pub(crate) fn needed_source_rect(
     tile_edge: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<(usize, usize, usize, usize)>, ResampleError> {
+    needed_source_rect_for_output(
+        geometry,
+        view,
+        plan,
+        prefilter_levels,
+        tile_edge,
+        0,
+        plan.width as usize,
+        0,
+        plan.height as usize,
+        cancelled,
+    )
+}
+
+/// Needed source rectangle for only the output rectangle `x0..x1` by
+/// `y0..y1`. GPU export can upload this smaller region per output tile when
+/// the whole view's source rectangle would not fit in a single texture.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn needed_source_rect_for_output(
+    geometry: &PanoGeometry,
+    view: &View,
+    plan: &OutputPlan,
+    prefilter_levels: &[PrefilterLevel],
+    tile_edge: usize,
+    output_x0: usize,
+    output_x1: usize,
+    output_y0: usize,
+    output_y1: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<(usize, usize, usize, usize)>, ResampleError> {
     let source_width = geometry.crop_w.round() as usize;
     let source_height = geometry.crop_h.round() as usize;
     if source_width == 0 || source_height == 0 {
@@ -420,12 +450,16 @@ pub(crate) fn needed_source_rect(
     let mut min_y = usize::MAX;
     let mut max_x = 0usize;
     let mut max_y = 0usize;
-    for output_y in 0..plan.height {
+    let output_x0 = output_x0.min(plan.width as usize);
+    let output_x1 = output_x1.min(plan.width as usize);
+    let output_y0 = output_y0.min(plan.height as usize);
+    let output_y1 = output_y1.min(plan.height as usize);
+    for output_y in output_y0..output_y1 {
         if cancelled() {
             return Err(ResampleError::Cancelled);
         }
         let y = plan.height as f64 / 2.0 - (output_y as f64 + 0.5);
-        for output_x in 0..plan.width {
+        for output_x in output_x0..output_x1 {
             let x = (output_x as f64 + 0.5) - plan.width as f64 / 2.0;
             let Some(mapping) = map_output_pixel(
                 geometry,

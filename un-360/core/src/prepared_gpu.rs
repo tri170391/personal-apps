@@ -1,10 +1,11 @@
 //! wgpu EWA backend over immutable prepared source tiles.
 //!
-//! The first GPU job backend uploads the conservative base-level source
-//! region needed for the view and evaluates the same EWA LanczosSharp
-//! mapping as the CPU reference.  Views that select a prefilter level or a
-//! source region larger than the GPU memory budget fall back to the CPU
-//! prepared-source backend.
+//! The GPU job backend evaluates the same EWA LanczosSharp mapping as the
+//! CPU reference. It normally uploads the conservative base-level source
+//! region for the whole view. If that region is too large for one texture or
+//! the 256 MB budget, each output tile instead uploads only its own needed
+//! source region. Views that select a prefilter level still fall back to the
+//! CPU prepared-source backend.
 
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,12 +13,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::gpu::{GpuAdapterInfo, GpuContext};
 use crate::gpano::PanoGeometry;
 use crate::imageio::linear_to_srgb8;
-use crate::prepared::PreparedSource;
+use crate::prepared::{PreparedSource, PreparedTileReader};
 use crate::prepared_export::{ExportTileJob, OUTPUT_TILE_EDGE};
 use crate::render::{TileBackend, TileWorker};
 use crate::resample::{
-    ewa_lanczos_sharp_weight, needed_source_rect, view_uses_prefilter, LinearSource,
-    EWA_LANCZOS_SHARP_SUPPORT,
+    ewa_lanczos_sharp_weight, needed_source_rect, needed_source_rect_for_output,
+    view_uses_prefilter, LinearSource, EWA_LANCZOS_SHARP_SUPPORT,
 };
 use crate::view::{OutputPlan, Projection, View};
 
@@ -57,6 +58,86 @@ fn make_bind_group(
         ],
     })
 }
+
+fn upload_source_region(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    reader: &mut PreparedTileReader,
+    geometry: &PanoGeometry,
+    region: (usize, usize, usize, usize),
+) -> Result<(wgpu::Texture, wgpu::TextureView), String> {
+    let (region_x, region_x1, region_y, region_y1) = region;
+    let region_w = region_x1 - region_x + 1;
+    let region_h = region_y1 - region_y + 1;
+    if reader.width() != geometry.crop_w.round() as usize
+        || reader.height() != geometry.crop_h.round() as usize
+    {
+        return Err("prepared source dimensions do not match the GPano crop".into());
+    }
+    let max_dimension = device.limits().max_texture_dimension_2d as usize;
+    if region_w > max_dimension || region_h > max_dimension {
+        return Err(format!(
+            "GPU source region {region_w}x{region_h} exceeds the {max_dimension}-pixel texture limit"
+        ));
+    }
+    let source_bytes = (region_w as u64)
+        .checked_mul(region_h as u64)
+        .and_then(|pixels| pixels.checked_mul(16))
+        .ok_or_else(|| "GPU source region size overflow".to_string())?;
+    if source_bytes > GPU_MAX_SOURCE_BYTES {
+        return Err(format!(
+            "GPU source region needs {source_bytes} bytes, above the {GPU_MAX_SOURCE_BYTES}-byte budget"
+        ));
+    }
+    let mut pixels = Vec::with_capacity(region_w * region_h * 16);
+    for y in region_y..=region_y1 {
+        for x in region_x..=region_x1 {
+            let pixel = reader.sample(x, y)?;
+            for channel in pixel {
+                pixels.extend_from_slice(&channel.to_le_bytes());
+            }
+            pixels.extend_from_slice(&1.0_f32.to_le_bytes());
+        }
+    }
+    let source_texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("un360-gpu-source"),
+        size: wgpu::Extent3d {
+            width: region_w as u32,
+            height: region_h as u32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &source_texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &pixels,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some((region_w * 16) as u32),
+            rows_per_image: Some(region_h as u32),
+        },
+        wgpu::Extent3d {
+            width: region_w as u32,
+            height: region_h as u32,
+            depth_or_array_layers: 1,
+        },
+    );
+    let source_view = source_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    drop(pixels);
+    Ok((source_texture, source_view))
+}
+
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GpuBackendDiagnostics {
@@ -245,6 +326,7 @@ struct GpuExportBackend {
     plan: OutputPlan,
     source: Arc<PreparedSource>,
     region: (usize, usize, usize, usize),
+    per_tile: bool,
     diagnostics: Option<SharedGpuBackendDiagnostics>,
 }
 
@@ -260,6 +342,16 @@ impl TileBackend<ExportTileJob, Vec<u8>> for GpuExportBackend {
             .map_err(|error| error.to_string())?
         {
             return Err("the view selects a prefilter level".into());
+        }
+        if self.per_tile {
+            let worker = PerTileGpuExportWorker::new(
+                Arc::clone(&self.geometry),
+                Arc::clone(&self.view),
+                self.plan,
+                reader,
+                self.diagnostics.as_ref(),
+            )?;
+            return Ok(Box::new(worker));
         }
         let worker = GpuExportWorker::new(
             Arc::clone(&self.geometry),
@@ -283,6 +375,26 @@ pub(crate) fn create_gpu_backend(
     cancelled: &dyn Fn() -> bool,
     diagnostics: Option<SharedGpuBackendDiagnostics>,
 ) -> Result<Box<dyn TileBackend<ExportTileJob, Vec<u8>>>, String> {
+    create_gpu_backend_with_limit(
+        geometry,
+        view,
+        plan,
+        source,
+        cancelled,
+        diagnostics,
+        GPU_MAX_SOURCE_BYTES,
+    )
+}
+
+fn create_gpu_backend_with_limit(
+    geometry: &PanoGeometry,
+    view: &View,
+    plan: OutputPlan,
+    source: Arc<PreparedSource>,
+    cancelled: &dyn Fn() -> bool,
+    diagnostics: Option<SharedGpuBackendDiagnostics>,
+    whole_region_byte_limit: u64,
+) -> Result<Box<dyn TileBackend<ExportTileJob, Vec<u8>>>, String> {
     let region = needed_source_rect(geometry, view, &plan, &[], OUTPUT_TILE_EDGE, cancelled)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "the view has no source region".to_string())?;
@@ -292,17 +404,13 @@ pub(crate) fn create_gpu_backend(
         .checked_mul(height as u64)
         .and_then(|pixels| pixels.checked_mul(16))
         .ok_or_else(|| "GPU source region size overflow".to_string())?;
-    if bytes > GPU_MAX_SOURCE_BYTES {
-        return Err(format!(
-            "GPU source region needs {bytes} bytes, above the {GPU_MAX_SOURCE_BYTES}-byte budget"
-        ));
-    }
     Ok(Box::new(GpuExportBackend {
         geometry: Arc::new(geometry.clone()),
         view: Arc::new(view.clone()),
         plan,
         source,
         region,
+        per_tile: bytes > whole_region_byte_limit,
         diagnostics,
     }))
 }
@@ -336,14 +444,6 @@ impl GpuExportWorker {
         max_tile_height: usize,
         diagnostics: Option<&SharedGpuBackendDiagnostics>,
     ) -> Result<Self, String> {
-        let (region_x, region_x1, region_y, region_y1) = region;
-        let region_w = region_x1 - region_x + 1;
-        let region_h = region_y1 - region_y + 1;
-        if reader.width() != geometry.crop_w.round() as usize
-            || reader.height() != geometry.crop_h.round() as usize
-        {
-            return Err("prepared source dimensions do not match the GPano crop".into());
-        }
         let context = GpuContext::new().map_err(|error| error.to_string())?;
         if let Some(diagnostics) = diagnostics {
             if let Ok(mut guard) = diagnostics.lock() {
@@ -352,67 +452,8 @@ impl GpuExportWorker {
         }
         let device = context.device();
         let queue = context.queue();
-        let max_dimension = device.limits().max_texture_dimension_2d as usize;
-        if region_w > max_dimension || region_h > max_dimension {
-            return Err(format!(
-                "GPU source region {region_w}x{region_h} exceeds the {max_dimension}-pixel texture limit"
-            ));
-        }
-        let source_bytes = (region_w as u64)
-            .checked_mul(region_h as u64)
-            .and_then(|pixels| pixels.checked_mul(16))
-            .ok_or_else(|| "GPU source region size overflow".to_string())?;
-        if source_bytes > GPU_MAX_SOURCE_BYTES {
-            return Err(format!(
-                "GPU source region needs {source_bytes} bytes, above the {GPU_MAX_SOURCE_BYTES}-byte budget"
-            ));
-        }
-        let mut pixels = Vec::with_capacity(region_w * region_h * 16);
-        for y in region_y..=region_y1 {
-            for x in region_x..=region_x1 {
-                let pixel = reader.sample(x, y)?;
-                for channel in pixel {
-                    pixels.extend_from_slice(&channel.to_le_bytes());
-                }
-                pixels.extend_from_slice(&1.0_f32.to_le_bytes());
-            }
-        }
-        let source_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("un360-gpu-source"),
-            size: wgpu::Extent3d {
-                width: region_w as u32,
-                height: region_h as u32,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba32Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &source_texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some((region_w * 16) as u32),
-                rows_per_image: Some(region_h as u32),
-            },
-            wgpu::Extent3d {
-                width: region_w as u32,
-                height: region_h as u32,
-                depth_or_array_layers: 1,
-            },
-        );
-        let source_view = source_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        drop(pixels);
+        let (source_texture, source_view) =
+            upload_source_region(device, queue, reader, &geometry, region)?;
         let mut lut_values = Vec::with_capacity(LUT_SEGMENTS + 1);
         for index in 0..=LUT_SEGMENTS {
             let radius = EWA_LANCZOS_SHARP_SUPPORT * index as f64 / LUT_SEGMENTS as f64;
@@ -489,6 +530,34 @@ impl GpuExportWorker {
             bind_group,
             max_tile_bytes,
         })
+    }
+
+    /// Replace the uploaded source region for a new output tile. The device,
+    /// pipeline, LUT, output/staging buffers and parameter buffer stay alive;
+    /// only the source texture and its bind group are rebuilt.
+    fn replace_source_region(
+        &mut self,
+        reader: &mut PreparedTileReader,
+        region: (usize, usize, usize, usize),
+    ) -> Result<(), String> {
+        let (source_texture, source_view) = {
+            let device = self.context.device();
+            let queue = self.context.queue();
+            upload_source_region(device, queue, reader, &self.geometry, region)?
+        };
+        self._source_texture = source_texture;
+        self.source_view = source_view;
+        self.region = region;
+        let device = self.context.device();
+        self.bind_group = make_bind_group(
+            device,
+            &self.layout,
+            &self.params,
+            &self.source_view,
+            &self.lut,
+            &self.output,
+        );
+        Ok(())
     }
 
     fn params_bytes(&self, job: &ExportTileJob) -> Vec<u8> {
@@ -658,6 +727,75 @@ impl TileWorker<ExportTileJob, Vec<u8>> for GpuExportWorker {
     }
 }
 
+/// GPU export worker that uploads only the source region needed by the
+/// current output tile. Large views can therefore use the GPU even when their
+/// combined source region would exceed a single texture or the 256 MB budget.
+struct PerTileGpuExportWorker {
+    geometry: Arc<PanoGeometry>,
+    view: Arc<View>,
+    plan: OutputPlan,
+    reader: PreparedTileReader,
+    worker: GpuExportWorker,
+}
+
+impl PerTileGpuExportWorker {
+    fn new(
+        geometry: Arc<PanoGeometry>,
+        view: Arc<View>,
+        plan: OutputPlan,
+        mut reader: PreparedTileReader,
+        diagnostics: Option<&SharedGpuBackendDiagnostics>,
+    ) -> Result<Self, String> {
+        let worker = GpuExportWorker::new(
+            Arc::clone(&geometry),
+            Arc::clone(&view),
+            plan,
+            &mut reader,
+            (0, 0, 0, 0),
+            OUTPUT_TILE_EDGE,
+            OUTPUT_TILE_EDGE,
+            diagnostics,
+        )?;
+        Ok(Self {
+            geometry,
+            view,
+            plan,
+            reader,
+            worker,
+        })
+    }
+}
+
+impl TileWorker<ExportTileJob, Vec<u8>> for PerTileGpuExportWorker {
+    fn render(
+        &mut self,
+        job: &ExportTileJob,
+        progress: &mut dyn FnMut(f32),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        if cancelled() {
+            return Err("cancelled".into());
+        }
+        let region = needed_source_rect_for_output(
+            &self.geometry,
+            &self.view,
+            &self.plan,
+            &[],
+            OUTPUT_TILE_EDGE,
+            job.x0,
+            job.x1,
+            job.y0,
+            job.y1,
+            cancelled,
+        )
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "output tile has no source region".to_string())?;
+        self.worker.replace_source_region(&mut self.reader, region)?;
+        self.worker.render(job, progress, cancelled)
+    }
+}
+
+
 /// Persistent GPU worker for preview frames.
 ///
 /// The preview proxy is uploaded once, in full, instead of recomputing and
@@ -789,7 +927,15 @@ mod tests {
             y1: plan.height as usize,
         };
         let backend =
-            create_gpu_backend(&geometry, &view, plan, Arc::clone(&source), &|| false, None)
+            create_gpu_backend_with_limit(
+                &geometry,
+                &view,
+                plan,
+                Arc::clone(&source),
+                &|| false,
+                None,
+                1,
+            )
                 .unwrap();
         let mut gpu_rgb = Vec::new();
         render_tiles(
@@ -896,7 +1042,15 @@ mod tests {
             }
         }
         let backend =
-            create_gpu_backend(&geometry, &view, plan, Arc::clone(&source), &|| false, None)
+            create_gpu_backend_with_limit(
+                &geometry,
+                &view,
+                plan,
+                Arc::clone(&source),
+                &|| false,
+                None,
+                1,
+            )
                 .unwrap();
         let mut gpu_rgb = vec![0u8; plan.width as usize * plan.height as usize * 3];
         let gpu_width = plan.width as usize;
