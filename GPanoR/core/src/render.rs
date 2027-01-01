@@ -11,6 +11,17 @@ use crate::error::{CoreError, Result};
 use crate::geometry::{canvas_point_to_lens, final_pixel_to_lens, lens_in_source};
 use crate::profile::TemplateProfile;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RenderBackend {
+    /// Try the GPU and fall back to the CPU reference with a recorded reason.
+    #[default]
+    Auto,
+    /// Force the CPU EWA reference.
+    Cpu,
+    /// Require the GPU backend; fail rather than fall back.
+    Gpu,
+}
+
 /// Blur applied to the Jinc-windowed Jinc kernel (ImageMagick/Robidoux EWA
 /// LanczosSharp design; the Bessel function is computed independently below).
 pub const EWA_LANCZOS_SHARP_BLUR: f64 = 0.989_102_836_755_847_5;

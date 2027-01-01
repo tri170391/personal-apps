@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpanor_core::{
     canvas_point_to_lens, final_pixel_to_lens, lens_in_source, process_batch, process_tiff,
-    BatchEvent, BatchOptions, BatchStatus, ProcessOptions, TemplateProfile,
+    BatchEvent, BatchOptions, BatchStatus, ProcessOptions, RenderBackend, TemplateProfile,
 };
 
 const USAGE: &str = "GPanoR core CLI\n\nUSAGE:\n  gpanor profile\n  gpanor map-crop <x> <y>       Map a final cropped-output pixel centre to the source\n  gpanor map-canvas <x> <y>     Map a continuous PTO pano-canvas coordinate to the source\n  gpanor run <input.tif> <output.jpg> [--overwrite]\n  gpanor batch <output_dir> <input.tif>... [--manifest <file>] [--overwrite] [--no-skip-existing]\n";
@@ -161,6 +161,7 @@ fn run_batch(args: &[String]) -> Result<(), String> {
         manifest_path,
         skip_existing,
         overwrite,
+        backend: RenderBackend::Auto,
     };
     let mut on_event = |event: BatchEvent| match event {
         BatchEvent::Started {

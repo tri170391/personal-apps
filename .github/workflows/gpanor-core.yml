@@ -24,7 +24,7 @@ jobs:
   core:
     name: Test GPanoR core and CLI
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,8 +37,16 @@ jobs:
         with:
           workspaces: GPanoR -> target
 
+      - name: Install software Vulkan (lavapipe)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
+          vulkaninfo --summary
+
       - name: Tests
         run: cargo test --manifest-path GPanoR/Cargo.toml --workspace --all-targets
+        env:
+          GPANOR_REQUIRE_GPU: "1"
 
       - name: Profile smoke test
         run: cargo run --manifest-path GPanoR/Cargo.toml -p gpanor-cli -- profile

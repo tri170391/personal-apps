@@ -17,6 +17,8 @@ pub enum CoreError {
     Manifest(String),
     #[error("metadata error: {0}")]
     Metadata(String),
+    #[error("GPU error: {0}")]
+    Gpu(String),
     #[error("source dimensions {width}x{height} do not match the profile ({expected_width}x{expected_height})")]
     DimensionMismatch {
         width: u32,

@@ -12,9 +12,9 @@ use sha2::{Digest, Sha256};
 use crate::error::{CoreError, Result};
 use crate::pipeline::{atomic_write, process_tiff, ProcessOptions};
 use crate::profile::TemplateProfile;
+use crate::render::RenderBackend;
 
 pub const DEFAULT_MANIFEST_NAME: &str = "gpanor-manifest.json";
-pub const BATCH_FALLBACK_REASON: &str = "gpu backend not implemented in this build";
 
 #[derive(Debug, Clone)]
 pub struct BatchOptions {
@@ -24,6 +24,8 @@ pub struct BatchOptions {
     pub skip_existing: bool,
     /// Replace an existing output atomically. Mutually exclusive with skip_existing.
     pub overwrite: bool,
+    /// Remap backend preference; Auto tries the GPU and falls back to CPU.
+    pub backend: RenderBackend,
 }
 
 impl BatchOptions {
@@ -33,6 +35,7 @@ impl BatchOptions {
             manifest_path: None,
             skip_existing: true,
             overwrite: false,
+            backend: RenderBackend::Auto,
         }
     }
 }
@@ -282,6 +285,7 @@ pub fn process_batch(
                     } else {
                         let process_options = ProcessOptions {
                             overwrite: options.overwrite,
+                            backend: options.backend,
                             ..ProcessOptions::default()
                         };
                         match process_tiff(
@@ -295,7 +299,7 @@ pub fn process_batch(
                                 entry.width = Some(report.width);
                                 entry.height = Some(report.height);
                                 entry.backend = Some(report.backend.to_string());
-                                entry.fallback_reason = Some(BATCH_FALLBACK_REASON.into());
+                                entry.fallback_reason = report.fallback_reason;
                                 entry.output_bytes = Some(report.bytes);
                                 entry.warnings = report.warnings;
                             }
@@ -358,6 +362,12 @@ mod tests {
     use crate::colour::srgb_icc_profile;
     use crate::profile::{FisheyeProjection, OutputPano, SourceLens};
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn cpu_options(output_dir: &Path) -> BatchOptions {
+        let mut options = BatchOptions::new(output_dir);
+        options.backend = RenderBackend::Cpu;
+        options
+    }
 
     fn small_profile() -> TemplateProfile {
         TemplateProfile {
@@ -464,7 +474,7 @@ mod tests {
         let outcome = process_batch(
             &[a, b],
             &small_profile(),
-            &BatchOptions::new(&output_dir),
+            &cpu_options(&output_dir),
             &mut |event| events.push(event),
             &|| false,
         )
@@ -482,7 +492,7 @@ mod tests {
         let second = process_batch(
             &[inputs_dir.join("alpha.tif"), inputs_dir.join("beta.tif")],
             &small_profile(),
-            &BatchOptions::new(&output_dir),
+            &cpu_options(&output_dir),
             &mut |_| {},
             &|| false,
         )
@@ -512,7 +522,7 @@ mod tests {
         let outcome = process_batch(
             &[ia, ib],
             &small_profile(),
-            &BatchOptions::new(&output_dir),
+            &cpu_options(&output_dir),
             &mut |_| {},
             &|| false,
         )
@@ -549,7 +559,7 @@ mod tests {
         let outcome = process_batch(
             &[a, b],
             &small_profile(),
-            &BatchOptions::new(&output_dir),
+            &cpu_options(&output_dir),
             &mut on_event,
             &|| cancel.load(Ordering::SeqCst),
         )

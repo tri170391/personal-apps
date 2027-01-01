@@ -1,15 +1,16 @@
-//! End-to-end CPU pipeline for one TIFF. This is the first working slice: fixed
-//! template geometry, ICC-managed sRGB, no exposure/tone, GPano JPEG output.
+//! End-to-end pipeline for one TIFF: fixed template geometry, ICC-managed
+//! sRGB, no exposure/tone, GPU-default/CPU-fallback remap, GPano JPEG output.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::colour::{linearize_source, srgb_icc_profile};
 use crate::error::{CoreError, Result};
+use crate::gpu::{render_gpu_ewa, GPU_BACKEND_NAME};
 use crate::jpeg::{encode_jpeg_with_metadata, JpegMetadata};
 use crate::metadata::{encode_exif_for_output, read_source_metadata, SourceMetadata};
 use crate::profile::TemplateProfile;
-use crate::render::render_cpu_ewa;
+use crate::render::{render_cpu_ewa, RenderBackend};
 use crate::tiff_source::decode_tiff;
 use crate::xmp::output_xmp;
 
@@ -18,6 +19,7 @@ use crate::xmp::output_xmp;
 pub struct ProcessOptions {
     pub quality: f32,
     pub overwrite: bool,
+    pub backend: RenderBackend,
 }
 
 impl Default for ProcessOptions {
@@ -25,6 +27,7 @@ impl Default for ProcessOptions {
         Self {
             quality: 95.0,
             overwrite: false,
+            backend: RenderBackend::Auto,
         }
     }
 }
@@ -35,6 +38,7 @@ pub struct ProcessReport {
     pub width: u32,
     pub height: u32,
     pub backend: &'static str,
+    pub fallback_reason: Option<String>,
     pub bytes: usize,
     pub warnings: Vec<String>,
 }
@@ -72,7 +76,22 @@ pub fn process_tiff(
         warnings: mut warnings,
     } = read_source_metadata(input)?;
     let linear = linearize_source(decoded.width, decoded.height, &decoded.rgb16, &icc)?;
-    let rendered = render_cpu_ewa(profile, &linear)?;
+    let (rendered, backend, fallback_reason) = match options.backend {
+        RenderBackend::Cpu => (render_cpu_ewa(profile, &linear)?, "cpu-ewa", None),
+        RenderBackend::Gpu => (
+            render_gpu_ewa(profile, &linear).map_err(|error| CoreError::Gpu(error.to_string()))?,
+            GPU_BACKEND_NAME,
+            None,
+        ),
+        RenderBackend::Auto => match render_gpu_ewa(profile, &linear) {
+            Ok(rendered) => (rendered, GPU_BACKEND_NAME, None),
+            Err(error) => (
+                render_cpu_ewa(profile, &linear)?,
+                "cpu-ewa",
+                Some(error.to_string()),
+            ),
+        },
+    };
     let xmp = output_xmp(xmp.as_deref(), &profile.gpano_fields());
     warnings.extend(xmp.warnings);
     let exif = exif.and_then(|exif| {
@@ -99,7 +118,8 @@ pub fn process_tiff(
         output: output.to_path_buf(),
         width: rendered.width,
         height: rendered.height,
-        backend: "cpu-ewa",
+        backend,
+        fallback_reason,
         bytes: jpeg.len(),
         warnings,
     })
@@ -321,7 +341,10 @@ mod tests {
             &input,
             &output,
             &small_profile(),
-            ProcessOptions::default(),
+            ProcessOptions {
+                backend: RenderBackend::Cpu,
+                ..ProcessOptions::default()
+            },
         )
         .unwrap();
         assert_eq!((report.width, report.height), (96, 75));
@@ -365,7 +388,10 @@ mod tests {
             &input,
             &output,
             &small_profile(),
-            ProcessOptions::default(),
+            ProcessOptions {
+                backend: RenderBackend::Cpu,
+                ..ProcessOptions::default()
+            },
         )
         .unwrap();
         assert!(report.warnings.is_empty(), "{:?}", report.warnings);
