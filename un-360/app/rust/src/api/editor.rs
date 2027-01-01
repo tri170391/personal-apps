@@ -318,6 +318,18 @@ pub struct PreviewFrameResult {
     pub height: u32,
     pub rgba: Vec<u8>,
     pub error: Option<String>,
+    pub mode: Option<String>,
+    pub gpu_name: Option<String>,
+    pub gpu_backend: Option<String>,
+    pub gpu_device_type: Option<String>,
+    pub gpu_driver: Option<String>,
+    pub gpu_driver_info: Option<String>,
+    pub gpu_vendor_id: Option<u32>,
+    pub gpu_device_id: Option<u32>,
+    pub fallback_reason: Option<String>,
+    pub elapsed_ms: u32,
+    pub source_width: u32,
+    pub source_height: u32,
 }
 
 impl PreviewFrameResult {
@@ -327,6 +339,18 @@ impl PreviewFrameResult {
             height: 0,
             rgba: Vec::new(),
             error: Some(message.into()),
+            mode: None,
+            gpu_name: None,
+            gpu_backend: None,
+            gpu_device_type: None,
+            gpu_driver: None,
+            gpu_driver_info: None,
+            gpu_vendor_id: None,
+            gpu_device_id: None,
+            fallback_reason: None,
+            elapsed_ms: 0,
+            source_width: 0,
+            source_height: 0,
         }
     }
 }
@@ -465,12 +489,27 @@ pub fn editor_preview_frame(session_id: u32, generation: u64) -> PreviewFrameRes
     };
     let cancelled = || latest.load(Ordering::Relaxed) != generation;
     match preview.render_frame(&view, &cancelled) {
-        Ok(frame) => PreviewFrameResult {
-            width: frame.width,
-            height: frame.height,
-            rgba: frame.rgba,
-            error: None,
-        },
+        Ok(frame) => {
+            let gpu = frame.gpu.as_ref();
+            PreviewFrameResult {
+                width: frame.width,
+                height: frame.height,
+                rgba: frame.rgba,
+                error: None,
+                mode: Some(if frame.used_gpu { "gpu" } else { "cpu" }.into()),
+                gpu_name: gpu.map(|info| info.name.clone()),
+                gpu_backend: gpu.map(|info| info.backend.clone()),
+                gpu_device_type: gpu.map(|info| info.device_type.clone()),
+                gpu_driver: gpu.map(|info| info.driver.clone()),
+                gpu_driver_info: gpu.map(|info| info.driver_info.clone()),
+                gpu_vendor_id: gpu.map(|info| info.vendor_id),
+                gpu_device_id: gpu.map(|info| info.device_id),
+                fallback_reason: frame.fallback_reason,
+                elapsed_ms: frame.elapsed_ms,
+                source_width: frame.source_width,
+                source_height: frame.source_height,
+            }
+        }
         Err(error) => PreviewFrameResult::error(error.to_string()),
     }
 }

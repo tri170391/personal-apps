@@ -10,6 +10,19 @@ use std::fmt;
 pub struct GpuContext {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    adapter: GpuAdapterInfo,
+}
+
+/// Compact, display-friendly snapshot of the adapter selected for GPU work.
+#[derive(Debug, Clone)]
+pub struct GpuAdapterInfo {
+    pub name: String,
+    pub backend: String,
+    pub device_type: String,
+    pub driver: String,
+    pub driver_info: String,
+    pub vendor_id: u32,
+    pub device_id: u32,
 }
 
 /// Why a GPU renderer could not be created.
@@ -37,13 +50,26 @@ impl GpuContext {
             ..Default::default()
         }))
         .map_err(|error| GpuInitError(format!("no GPU adapter: {error}")))?;
+        let adapter_info = adapter.get_info();
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("un360-gpu"),
             required_limits: adapter.limits(),
             ..Default::default()
         }))
         .map_err(|error| GpuInitError(format!("no GPU device: {error}")))?;
-        Ok(Self { device, queue })
+        Ok(Self {
+            device,
+            queue,
+            adapter: GpuAdapterInfo {
+                name: adapter_info.name,
+                backend: format!("{:?}", adapter_info.backend),
+                device_type: format!("{:?}", adapter_info.device_type),
+                driver: adapter_info.driver,
+                driver_info: adapter_info.driver_info,
+                vendor_id: adapter_info.vendor,
+                device_id: adapter_info.device,
+            },
+        })
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -52,6 +78,10 @@ impl GpuContext {
 
     pub fn queue(&self) -> &wgpu::Queue {
         &self.queue
+    }
+
+    pub fn adapter(&self) -> &GpuAdapterInfo {
+        &self.adapter
     }
 }
 

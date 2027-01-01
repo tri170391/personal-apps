@@ -313,6 +313,7 @@ pub fn export_jpeg_prepared_auto(
         plan,
         Arc::clone(&prepared),
         cancelled,
+        None,
     ) {
         Ok(backend) => match render_prepared_output(
             plan,

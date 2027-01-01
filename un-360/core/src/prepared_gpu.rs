@@ -6,10 +6,10 @@
 //! source region larger than the GPU memory budget fall back to the CPU
 //! prepared-source backend.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::gpu::GpuContext;
+use crate::gpu::{GpuAdapterInfo, GpuContext};
 use crate::gpano::PanoGeometry;
 use crate::imageio::linear_to_srgb8;
 use crate::prepared::PreparedSource;
@@ -25,6 +25,13 @@ const GPU_MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
 const LUT_SEGMENTS: usize = 8192;
 const PARAM_BYTES: usize = 144;
 static NEXT_GPU_TEST: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct GpuBackendDiagnostics {
+    pub adapter: Option<GpuAdapterInfo>,
+}
+
+pub(crate) type SharedGpuBackendDiagnostics = Arc<Mutex<GpuBackendDiagnostics>>;
 
 const SHADER: &str = r#"
 struct Params {
@@ -206,6 +213,7 @@ struct GpuExportBackend {
     plan: OutputPlan,
     source: Arc<PreparedSource>,
     region: (usize, usize, usize, usize),
+    diagnostics: Option<SharedGpuBackendDiagnostics>,
 }
 
 impl TileBackend<ExportTileJob, Vec<u8>> for GpuExportBackend {
@@ -227,6 +235,7 @@ impl TileBackend<ExportTileJob, Vec<u8>> for GpuExportBackend {
             self.plan,
             &mut reader,
             self.region,
+            self.diagnostics.as_ref(),
         )?;
         Ok(Box::new(worker))
     }
@@ -238,6 +247,7 @@ pub(crate) fn create_gpu_backend(
     plan: OutputPlan,
     source: Arc<PreparedSource>,
     cancelled: &dyn Fn() -> bool,
+    diagnostics: Option<SharedGpuBackendDiagnostics>,
 ) -> Result<Box<dyn TileBackend<ExportTileJob, Vec<u8>>>, String> {
     let region = needed_source_rect(geometry, view, &plan, &[], OUTPUT_TILE_EDGE, cancelled)
         .map_err(|error| error.to_string())?
@@ -259,6 +269,7 @@ pub(crate) fn create_gpu_backend(
         plan,
         source,
         region,
+        diagnostics,
     }))
 }
 
@@ -283,6 +294,7 @@ impl GpuExportWorker {
         plan: OutputPlan,
         reader: &mut crate::prepared::PreparedTileReader,
         region: (usize, usize, usize, usize),
+        diagnostics: Option<&SharedGpuBackendDiagnostics>,
     ) -> Result<Self, String> {
         let (region_x, region_x1, region_y, region_y1) = region;
         let region_w = region_x1 - region_x + 1;
@@ -293,6 +305,11 @@ impl GpuExportWorker {
             return Err("prepared source dimensions do not match the GPano crop".into());
         }
         let context = GpuContext::new().map_err(|error| error.to_string())?;
+        if let Some(diagnostics) = diagnostics {
+            if let Ok(mut guard) = diagnostics.lock() {
+                guard.adapter = Some(context.adapter().clone());
+            }
+        }
         let device = context.device();
         let queue = context.queue();
         let max_dimension = device.limits().max_texture_dimension_2d as usize;
@@ -621,7 +638,8 @@ mod tests {
             y1: plan.height as usize,
         };
         let backend =
-            create_gpu_backend(&geometry, &view, plan, Arc::clone(&source), &|| false).unwrap();
+            create_gpu_backend(&geometry, &view, plan, Arc::clone(&source), &|| false, None)
+                .unwrap();
         let mut gpu_rgb = Vec::new();
         render_tiles(
             backend.as_ref(),
