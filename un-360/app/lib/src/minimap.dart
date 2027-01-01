@@ -12,11 +12,15 @@ class MinimapView extends StatelessWidget {
     required this.image,
     required this.summary,
     required this.footprint,
+    this.onSeek,
   });
 
   final ui.Image image;
   final SourceSummary summary;
   final List<FootprintPoint> footprint;
+
+  /// Receives a position normalised to [0, 1] inside the source crop.
+  final ValueChanged<Offset>? onSeek;
 
   @override
   Widget build(BuildContext context) {
@@ -31,32 +35,51 @@ class MinimapView extends StatelessWidget {
           height = maxHeight;
           width = height * aspect;
         }
-        return Align(
-          alignment: Alignment.center,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: Container(
-              width: width,
-              height: height,
-              decoration: BoxDecoration(
-                color: Colors.black,
-                border: Border.all(
-                  color: scheme.outlineVariant.withValues(alpha: 0.35),
-                ),
+        final size = Size(width, height);
+        final onSeek = this.onSeek;
+        Widget map = ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            width: width,
+            height: height,
+            decoration: BoxDecoration(
+              color: Colors.black,
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.35),
               ),
-              child: CustomPaint(
-                size: Size(width, height),
-                painter: _MinimapPainter(
-                  image: image,
-                  summary: summary,
-                  footprint: footprint,
-                  accent: scheme.primary,
-                ),
+            ),
+            child: CustomPaint(
+              size: size,
+              painter: _MinimapPainter(
+                image: image,
+                summary: summary,
+                footprint: footprint,
+                accent: scheme.primary,
               ),
             ),
           ),
         );
+        if (onSeek != null) {
+          map = GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (details) => _seek(onSeek, details.localPosition, size),
+            onPanStart: (details) => _seek(onSeek, details.localPosition, size),
+            onPanUpdate: (details) => _seek(onSeek, details.localPosition, size),
+            child: map,
+          );
+        }
+        return Align(alignment: Alignment.center, child: map);
       },
+    );
+  }
+
+  void _seek(ValueChanged<Offset> onSeek, Offset position, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    onSeek(
+      Offset(
+        (position.dx / size.width).clamp(0.0, 1.0).toDouble(),
+        (position.dy / size.height).clamp(0.0, 1.0).toDouble(),
+      ),
     );
   }
 }

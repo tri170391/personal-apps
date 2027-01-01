@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'editor_screen.dart';
+import 'gallery_picker.dart';
 import 'rust/api/editor.dart';
 import 'rust/api/source.dart';
 
@@ -26,6 +27,7 @@ class _OpenScreenState extends State<OpenScreen> {
   String _aspect = '16:9';
   String _projection = 'rectilinear';
   bool _picking = false;
+  bool _galleryPicking = false;
   bool _probing = false;
   bool _opening = false;
   String? _filePath;
@@ -34,7 +36,7 @@ class _OpenScreenState extends State<OpenScreen> {
   String? _probeError;
   String? _openError;
 
-  bool get _busy => _picking || _probing || _opening;
+  bool get _busy => _picking || _galleryPicking || _probing || _opening;
 
   @override
   void initState() {
@@ -185,23 +187,40 @@ class _OpenScreenState extends State<OpenScreen> {
           ),
           const SizedBox(height: 14),
           Text(
-            'Choose an equirectangular JPEG with usable GPano geometry. Files without it are rejected rather than guessed at.',
+            'Choose an equirectangular JPEG with usable GPano geometry from Files or your gallery. Files without it are rejected rather than guessed at.',
             style: textTheme.bodyMedium?.copyWith(
               color: scheme.onSurfaceVariant,
               height: 1.35,
             ),
           ),
           const SizedBox(height: 18),
-          FilledButton.icon(
-            onPressed: _busy ? null : _pickFile,
-            icon: _picking || _probing
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.folder_open_outlined),
-            label: Text(file == null ? 'Choose JPEG' : 'Choose another JPEG'),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              FilledButton.icon(
+                onPressed: _busy ? null : _pickFile,
+                icon: _picking
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.folder_open_outlined),
+                label: Text(file == null ? 'Choose JPEG' : 'Choose another JPEG'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _pickFromGallery,
+                icon: _galleryPicking
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.photo_library_outlined),
+                label: const Text('Choose from gallery'),
+              ),
+            ],
           ),
           if (file != null) ...[
             const SizedBox(height: 18),
@@ -543,13 +562,57 @@ class _OpenScreenState extends State<OpenScreen> {
       final name = picked.name.isNotEmpty
           ? picked.name
           : path.split(Platform.pathSeparator).last;
+      await _acceptPickedFile(path, name);
+    } catch (error) {
+      if (!mounted) return;
       setState(() {
         _picking = false;
-        _probing = true;
-        _filePath = path;
-        _fileName = name;
-        _summary = null;
+        _probing = false;
+        _probeError = 'Could not read the selected file: $error';
       });
+    }
+  }
+
+  Future<void> _pickFromGallery() async {
+    if (_busy) return;
+    setState(() {
+      _galleryPicking = true;
+      _probeError = null;
+      _openError = null;
+    });
+    try {
+      final picked = await GalleryPicker.pickImage();
+      if (!mounted) return;
+      if (picked == null) {
+        setState(() {
+          _galleryPicking = false;
+        });
+        return;
+      }
+      await _acceptPickedFile(picked.path, picked.name);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _galleryPicking = false;
+        _probing = false;
+        _probeError = 'Could not read the selected photo: $error';
+      });
+    }
+  }
+
+  Future<void> _acceptPickedFile(String path, String name) async {
+    if (!mounted) return;
+    setState(() {
+      _picking = false;
+      _galleryPicking = false;
+      _probing = true;
+      _probeError = null;
+      _openError = null;
+      _filePath = path;
+      _fileName = name;
+      _summary = null;
+    });
+    try {
       final result = await probeSource(path: path);
       if (!mounted) return;
       setState(() {
@@ -560,7 +623,6 @@ class _OpenScreenState extends State<OpenScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _picking = false;
         _probing = false;
         _probeError = 'Could not read the selected file: $error';
       });

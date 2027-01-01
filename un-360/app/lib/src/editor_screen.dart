@@ -505,10 +505,11 @@ class _EditorScreenState extends State<EditorScreen> {
             image: _image!,
             summary: widget.summary,
             footprint: _footprint,
+            onSeek: _seekMinimap,
           ),
           const SizedBox(height: 8),
           Text(
-            'The outline is the current frame footprint on the source crop. Drag the preview to pan; pinch to change focal length.',
+            'Tap or drag the minimap to aim the view. The outline is the current frame footprint; drag the preview to pan and pinch to change focal length.',
             style: textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
               height: 1.35,
@@ -528,6 +529,14 @@ class _EditorScreenState extends State<EditorScreen> {
             textTheme,
             'Max-detail output',
             '${_state.outputW} × ${_state.outputH} px',
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Max detail matches the source pixel density at the centre of this frame; it does not equal the full panorama pixel count. Zoom out to include more source pixels.',
+            style: textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.35,
+            ),
           ),
           const SizedBox(height: 6),
           _buildFineControls(context, scheme, textTheme),
@@ -982,6 +991,38 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
+  void _seekMinimap(Offset normalized) {
+    final summary = widget.summary;
+    if (!summary.fullW.isFinite ||
+        !summary.fullH.isFinite ||
+        !summary.cropW.isFinite ||
+        !summary.cropH.isFinite ||
+        summary.fullW <= 0 ||
+        summary.fullH <= 0 ||
+        summary.cropW <= 0 ||
+        summary.cropH <= 0) {
+      return;
+    }
+    final x = normalized.dx * summary.cropW;
+    final y = normalized.dy * summary.cropH;
+    var xFull = summary.left + x;
+    if (summary.wrapsLongitude) {
+      xFull = xFull % summary.fullW;
+      if (xFull < 0) xFull += summary.fullW;
+    }
+    final yaw = (xFull / summary.fullW - 0.5) * 360.0;
+    final pitch = (0.5 - (summary.top + y) / summary.fullH) * 180.0;
+    _apply(
+      editorSetView(
+        sessionId: widget.sessionId,
+        yawDeg: yaw,
+        pitchDeg: pitch,
+        horizonCorrectionDeg: _state.horizonBarDeg,
+        focal35Mm: 0.0,
+      ),
+    );
+  }
+
   void _resetView() {
     if (_exporting) return;
     _apply(editorReset(sessionId: widget.sessionId));
@@ -1123,8 +1164,8 @@ class _EditorScreenState extends State<EditorScreen> {
                     const SizedBox(height: 6),
                     Text(
                       _isCylindrical
-                          ? 'Export uses the same orientation, focal length and aspect ratio as the preview, with uniform longitude/latitude spacing.'
-                          : 'Export uses the same orientation, focal length and aspect ratio as the preview, sampled from center source density (max detail). Corners may be upsampled relative to the source.',
+                          ? 'Export uses the same orientation, focal length and aspect ratio as the preview, with uniform longitude/latitude spacing. A partial frame naturally has fewer pixels than the whole panorama.'
+                          : 'Export uses the same orientation, focal length and aspect ratio as the preview, sampled from center source density (max detail). A partial frame naturally has fewer pixels than the whole panorama; corners may be upsampled relative to the source.',
                       style: textTheme.bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant,
                         height: 1.35,
