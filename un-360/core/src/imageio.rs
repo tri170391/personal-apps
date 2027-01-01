@@ -180,7 +180,7 @@ fn validate_output_dimensions(width: u32, height: u32) -> Result<(), ImageError>
 
 static NEXT_SOURCE_TEMP: AtomicU64 = AtomicU64::new(0);
 
-fn prefilter_levels_for(width: usize, height: usize) -> Vec<PrefilterLevel> {
+pub(crate) fn prefilter_levels_for(width: usize, height: usize) -> Vec<PrefilterLevel> {
     let mut levels = Vec::new();
     let mut current_width = width;
     let mut current_height = height;
@@ -528,10 +528,10 @@ const LINEAR_TILE_BYTES: usize =
 const LINEAR_TILE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const PREFILTER_TILE_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MIN_PREFILTER_EDGE: usize = 4;
-const PREFILTER_BAND_ROWS: usize = 64;
-const PREFILTER_BAND_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const PREFILTER_BAND_ROWS: usize = 64;
+pub(crate) const PREFILTER_BAND_BYTES: usize = 16 * 1024 * 1024;
 
-fn area_weights(
+pub(crate) fn area_weights(
     start: f64,
     scale: f64,
     region_start: usize,

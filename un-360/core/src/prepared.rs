@@ -13,8 +13,12 @@ use std::sync::Arc;
 
 use crate::colour::LinearConverter;
 use crate::gpano::PanoGeometry;
-use crate::imageio::{decode_upright_jpeg, ImageError};
+use crate::imageio::{
+    area_weights, decode_upright_jpeg, prefilter_levels_for, ImageError,
+    PREFILTER_BAND_BYTES, PREFILTER_BAND_ROWS,
+};
 use crate::jpeg::probe_jpeg;
+use crate::resample::{LinearSource, PrefilterLevel};
 
 /// Edge length of one source tile.
 pub const SOURCE_TILE_EDGE: usize = 512;
@@ -25,6 +29,8 @@ const SOURCE_TILE_BYTES: usize = SOURCE_TILE_FLOATS * std::mem::size_of::<f32>()
 const SOURCE_BYTES_PER_PIXEL: usize = SOURCE_TILE_CHANNELS * std::mem::size_of::<f32>();
 
 static NEXT_PREPARED: AtomicU64 = AtomicU64::new(1);
+const READER_BASE_CACHE_TILES: usize = 6;
+const READER_PREFILTER_CACHE_TILES: usize = 4;
 
 /// An immutable, tiled linear-light source backed by a temporary file.
 ///
@@ -49,6 +55,22 @@ impl Drop for PreparedSource {
 pub struct PreparedTileReader {
     source: Arc<PreparedSource>,
     file: File,
+    base_cache: Vec<Option<CachedTile>>,
+    base_clock: u64,
+    prefilter_levels: Vec<PrefilterLevel>,
+    prefilter_caches: Vec<PrefilterCache>,
+    prefilter_clock: u64,
+}
+
+struct CachedTile {
+    width: usize,
+    pixels: Vec<[f32; 3]>,
+    used: u64,
+}
+
+struct PrefilterCache {
+    tiles: Vec<Option<CachedTile>>,
+    tiles_x: usize,
 }
 
 impl PreparedSource {
@@ -140,9 +162,28 @@ impl PreparedSource {
     /// Open an independent read-only tile reader.
     pub fn open_reader(self: &Arc<Self>) -> Result<PreparedTileReader, ImageError> {
         let file = File::open(&self.path).map_err(|error| ImageError::Scratch(error.to_string()))?;
+        let prefilter_levels = prefilter_levels_for(self.width as usize, self.height as usize);
+        let prefilter_caches = prefilter_levels
+            .iter()
+            .map(|level| {
+                let tiles_x = level.width.div_ceil(SOURCE_TILE_EDGE);
+                let tiles_y = level.height.div_ceil(SOURCE_TILE_EDGE);
+                PrefilterCache {
+                    tiles: (0..tiles_x * tiles_y).map(|_| None).collect(),
+                    tiles_x,
+                }
+            })
+            .collect();
         Ok(PreparedTileReader {
             source: Arc::clone(self),
             file,
+            base_cache: (0..self.tiles_x as usize * self.tiles_y as usize)
+                .map(|_| None)
+                .collect(),
+            base_clock: 0,
+            prefilter_levels,
+            prefilter_caches,
+            prefilter_clock: 0,
         })
     }
 
@@ -156,6 +197,203 @@ impl PreparedSource {
 }
 
 impl PreparedTileReader {
+    fn evict_base(&mut self) {
+        if self.base_cache.iter().filter(|tile| tile.is_some()).count()
+            < READER_BASE_CACHE_TILES
+        {
+            return;
+        }
+        if let Some((index, _)) = self
+            .base_cache
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tile)| tile.as_ref().map(|tile| (index, tile.used)))
+            .min_by_key(|(_, used)| *used)
+        {
+            self.base_cache[index] = None;
+        }
+    }
+
+    fn read_base_pixel(&mut self, x: usize, y: usize) -> Result<[f32; 3], String> {
+        let tile_x = x / SOURCE_TILE_EDGE;
+        let tile_y = y / SOURCE_TILE_EDGE;
+        let index = tile_y * self.source.tiles_x as usize + tile_x;
+        let now = self.base_clock.wrapping_add(1);
+        self.base_clock = now;
+        let local_x = x - tile_x * SOURCE_TILE_EDGE;
+        let local_y = y - tile_y * SOURCE_TILE_EDGE;
+        if let Some(tile) = self.base_cache[index].as_mut() {
+            tile.used = now;
+            return Ok(tile.pixels[local_y * tile.width + local_x]);
+        }
+        let pixels = self
+            .read_tile(tile_x as u32, tile_y as u32)
+            .map_err(|error| error.to_string())?;
+        self.evict_base();
+        self.base_cache[index] = Some(CachedTile {
+            width: SOURCE_TILE_EDGE,
+            pixels,
+            used: now,
+        });
+        Ok(self.base_cache[index]
+            .as_ref()
+            .expect("base tile was just inserted")
+            .pixels[local_y * SOURCE_TILE_EDGE + local_x])
+    }
+
+    fn evict_prefilter(&mut self) {
+        let count: usize = self
+            .prefilter_caches
+            .iter()
+            .map(|cache| cache.tiles.iter().filter(|tile| tile.is_some()).count())
+            .sum();
+        if count < READER_PREFILTER_CACHE_TILES {
+            return;
+        }
+        let mut oldest: Option<(usize, usize, u64)> = None;
+        for (level_index, cache) in self.prefilter_caches.iter().enumerate() {
+            for (tile_index, tile) in cache.tiles.iter().enumerate() {
+                if let Some(tile) = tile {
+                    if oldest.map_or(true, |(_, _, used)| tile.used < used) {
+                        oldest = Some((level_index, tile_index, tile.used));
+                    }
+                }
+            }
+        }
+        if let Some((level_index, tile_index, _)) = oldest {
+            self.prefilter_caches[level_index].tiles[tile_index] = None;
+        }
+    }
+
+    fn read_prefilter_pixel(
+        &mut self,
+        level: usize,
+        x: usize,
+        y: usize,
+    ) -> Result<[f32; 3], String> {
+        let info = *self
+            .prefilter_levels
+            .get(level)
+            .ok_or_else(|| format!("prefilter level {level} is unavailable"))?;
+        if x >= info.width || y >= info.height {
+            return Err(format!(
+                "prefilter level {level} sample ({x}, {y}) outside the image"
+            ));
+        }
+        let tiles_x = self.prefilter_caches[level].tiles_x;
+        let tile_x = x / SOURCE_TILE_EDGE;
+        let tile_y = y / SOURCE_TILE_EDGE;
+        let index = tile_y * tiles_x + tile_x;
+        let now = self.prefilter_clock.wrapping_add(1);
+        self.prefilter_clock = now;
+        let local_x = x - tile_x * SOURCE_TILE_EDGE;
+        let local_y = y - tile_y * SOURCE_TILE_EDGE;
+        if let Some(tile) = self.prefilter_caches[level].tiles[index].as_mut() {
+            tile.used = now;
+            return Ok(tile.pixels[local_y * tile.width + local_x]);
+        }
+        let mut tile = self.load_prefilter_tile(level, tile_x, tile_y)?;
+        tile.used = now;
+        self.evict_prefilter();
+        self.prefilter_caches[level].tiles[index] = Some(tile);
+        let cached = self.prefilter_caches[level].tiles[index]
+            .as_ref()
+            .expect("prefilter tile was just inserted");
+        Ok(cached.pixels[local_y * cached.width + local_x])
+    }
+
+    fn load_prefilter_tile(
+        &mut self,
+        level: usize,
+        tile_x: usize,
+        tile_y: usize,
+    ) -> Result<CachedTile, String> {
+        let info = *self
+            .prefilter_levels
+            .get(level)
+            .ok_or_else(|| format!("prefilter level {level} is unavailable"))?;
+        let source_width = self.source.width as usize;
+        let source_height = self.source.height as usize;
+        let x0 = tile_x * SOURCE_TILE_EDGE;
+        let y0 = tile_y * SOURCE_TILE_EDGE;
+        if x0 >= info.width || y0 >= info.height {
+            return Err(format!(
+                "prefilter level {level} tile ({tile_x}, {tile_y}) outside the image"
+            ));
+        }
+        let tile_width = (info.width - x0).min(SOURCE_TILE_EDGE);
+        let tile_height = (info.height - y0).min(SOURCE_TILE_EDGE);
+        let source_x0 = (x0 as f64 * info.scale_x).floor() as usize;
+        let source_x1 = (((x0 + tile_width) as f64 * info.scale_x).ceil() as usize)
+            .min(source_width);
+        if source_x1 <= source_x0 {
+            return Err(format!(
+                "prefilter level {level} tile ({tile_x}, {tile_y}) has no source region"
+            ));
+        }
+        let region_width = source_x1 - source_x0;
+        let x_parts: Vec<Vec<(usize, f32)>> = (0..tile_width)
+            .map(|x| {
+                area_weights(
+                    (x0 + x) as f64 * info.scale_x,
+                    info.scale_x,
+                    source_x0,
+                    source_x1,
+                )
+            })
+            .collect();
+        let mut pixels = Vec::with_capacity(tile_width * tile_height);
+        let source_rows_by_memory = (PREFILTER_BAND_BYTES
+            / (region_width.max(1) * 3 * std::mem::size_of::<f32>()))
+            .max(1);
+        let max_band_rows = ((source_rows_by_memory as f64) / info.scale_y)
+            .floor()
+            .max(1.0) as usize;
+        let mut row_base = 0;
+        while row_base < tile_height {
+            let band_rows = (tile_height - row_base)
+                .min(PREFILTER_BAND_ROWS)
+                .min(max_band_rows);
+            let source_y0 = ((y0 + row_base) as f64 * info.scale_y).floor() as usize;
+            let source_y1 = (((y0 + row_base + band_rows) as f64 * info.scale_y).ceil()
+                as usize)
+                .min(source_height);
+            if source_y1 <= source_y0 {
+                return Err(format!(
+                    "prefilter level {level} tile ({tile_x}, {tile_y}) has no source rows"
+                ));
+            }
+            for band_row in 0..band_rows {
+                let y_parts = area_weights(
+                    (y0 + row_base + band_row) as f64 * info.scale_y,
+                    info.scale_y,
+                    source_y0,
+                    source_y1,
+                );
+                for x_parts in &x_parts {
+                    let mut sum = [0.0_f32; 3];
+                    for &(source_y, weight_y) in &y_parts {
+                        for &(source_x, weight_x) in x_parts {
+                            let pixel =
+                                self.read_base_pixel(source_x0 + source_x, source_y0 + source_y)?;
+                            let weight = weight_x * weight_y;
+                            sum[0] += pixel[0] * weight;
+                            sum[1] += pixel[1] * weight;
+                            sum[2] += pixel[2] * weight;
+                        }
+                    }
+                    pixels.push(sum);
+                }
+            }
+            row_base += band_rows;
+        }
+        Ok(CachedTile {
+            width: tile_width,
+            pixels,
+            used: 0,
+        })
+    }
+
     /// Read one fixed-size tile.  Pixels beyond the source edge are zero.
     pub fn read_tile(&mut self, tile_x: u32, tile_y: u32) -> Result<Vec<[f32; 3]>, ImageError> {
         let offset = self.source.tile_offset(tile_x, tile_y).ok_or_else(|| {
@@ -182,6 +420,36 @@ impl PreparedTileReader {
             pixels.push(pixel);
         }
         Ok(pixels)
+    }
+}
+
+impl LinearSource for PreparedTileReader {
+    fn width(&self) -> usize {
+        self.source.width as usize
+    }
+
+    fn height(&self) -> usize {
+        self.source.height as usize
+    }
+
+    fn prefilter_levels(&self) -> Vec<PrefilterLevel> {
+        self.prefilter_levels.clone()
+    }
+
+    fn sample(&mut self, x: usize, y: usize) -> Result<[f32; 3], String> {
+        if x >= self.source.width as usize || y >= self.source.height as usize {
+            return Err(format!("source sample ({x}, {y}) outside the image"));
+        }
+        self.read_base_pixel(x, y)
+    }
+
+    fn sample_prefilter(
+        &mut self,
+        level: usize,
+        x: usize,
+        y: usize,
+    ) -> Result<[f32; 3], String> {
+        self.read_prefilter_pixel(level, x, y)
     }
 }
 
@@ -227,6 +495,8 @@ mod tests {
     use crate::gpano::{Pose, ValidationState};
     use crate::jpeg::probe_jpeg;
     use crate::resample::LinearImage;
+    use crate::resample::{render_ewa, render_ewa_with_source_progress};
+    use crate::view::{Aspect, View};
 
     fn geometry_for(width: u32, height: u32) -> PanoGeometry {
         PanoGeometry {
@@ -295,6 +565,58 @@ mod tests {
         drop(reader);
         drop(source);
         assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn prepared_reader_feeds_ewa_and_matches_full_linear_reference() {
+        let width = 96usize;
+        let height = 48usize;
+        let mut image = LinearImage::new(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                image.pixels[y * width + x] = [
+                    (x as f32 + 1.0) / width as f32,
+                    (y as f32 + 1.0) / height as f32,
+                    0.125,
+                ];
+            }
+        }
+        let jpeg = encode_jpeg_v1(&image).unwrap();
+        let geometry = geometry_for(width as u32, height as u32);
+        let directory = test_directory("ewa");
+        let source = PreparedSource::from_jpeg(&geometry, &jpeg, &directory).unwrap();
+        let probe = probe_jpeg(&jpeg).unwrap();
+        let decoded = decode_upright_jpeg(&jpeg, 1).unwrap();
+        let pixels = LinearConverter::new(probe.icc_profile.as_deref())
+            .unwrap()
+            .convert(&decoded.rgb)
+            .unwrap();
+        let reference = LinearImage {
+            width,
+            height,
+            pixels,
+        };
+        let view = View::from_euler(
+            0.0,
+            0.0,
+            0.0,
+            50.0_f64.to_radians(),
+            Aspect::R16x9,
+        );
+        let expected = render_ewa(&geometry, &view, &reference).unwrap();
+        let mut reader = source.open_reader().unwrap();
+        let actual = render_ewa_with_source_progress(
+            &geometry,
+            &view,
+            &mut reader,
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(expected, actual);
+        drop(reader);
+        drop(source);
         let _ = std::fs::remove_dir_all(&directory);
     }
 }
