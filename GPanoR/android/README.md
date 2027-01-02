@@ -38,6 +38,10 @@ run PRoot, Hugin, or ExifTool.
   core through JNI and shown below the batch progress bar. The batch bar
   includes the active file's fraction, and an animated spinner indicates that
   the foreground batch is working.
+- Output JPEGs embed an sRGB ICC profile and GPano XMP. Source XMP properties are
+  retained, the GPano fields are replaced with the fixed output geometry, and the
+  packet is normalized for Adobe XMPCore so viewers such as Aves and Google
+  Photos recognize the panorama.
 - Finished JPEGs are opened with the platform image viewer.
 - The finished screen summarizes the rendering backend, core time and any GPU
   fallback. A Diagnostics dialog shows and copies a report with app/native
