@@ -63,8 +63,18 @@ class MinimapView extends StatelessWidget {
           map = GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (details) => _seek(onSeek, details.localPosition, size),
-            onPanStart: (details) => _seek(onSeek, details.localPosition, size),
-            onPanUpdate: (details) => _seek(onSeek, details.localPosition, size),
+            // Direction-specific drag recognizers use the same touch slop as
+            // the enclosing scrollable. A pan recognizer waits for a larger
+            // 2x slop and can therefore lose a vertical drag to the panel
+            // ListView, leaving only taps effective on the minimap.
+            onVerticalDragStart: (details) =>
+                _seek(onSeek, details.localPosition, size),
+            onVerticalDragUpdate: (details) =>
+                _seek(onSeek, details.localPosition, size),
+            onHorizontalDragStart: (details) =>
+                _seek(onSeek, details.localPosition, size),
+            onHorizontalDragUpdate: (details) =>
+                _seek(onSeek, details.localPosition, size),
             child: map,
           );
         }

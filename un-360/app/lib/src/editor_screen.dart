@@ -8,6 +8,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'export_dialog.dart';
 import 'gallery_saver.dart';
@@ -16,6 +17,8 @@ import 'rust/api/editor.dart';
 import 'rust/api/source.dart';
 import 'temp_cleanup.dart';
 
+
+const _exportDestinationKey = 'exportDestination';
 
 enum _ExportDestination { files, gallery }
 
@@ -28,6 +31,7 @@ class EditorScreen extends StatefulWidget {
     required this.sourcePath,
     required this.sourceName,
     required this.projection,
+    required this.preferences,
   });
 
   final int sessionId;
@@ -36,6 +40,7 @@ class EditorScreen extends StatefulWidget {
   final String sourcePath;
   final String sourceName;
   final String projection;
+  final SharedPreferences preferences;
 
   @override
   State<EditorScreen> createState() => _EditorScreenState();
@@ -57,6 +62,7 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _loading = true;
   String? _error;
   bool _exporting = false;
+  _ExportDestination _exportDestination = _ExportDestination.files;
   double _lastScale = 1.0;
 
   bool get _isCylindrical => widget.projection == 'cylindrical';
@@ -73,6 +79,10 @@ class _EditorScreenState extends State<EditorScreen> {
   void initState() {
     super.initState();
     _state = widget.initialState;
+    if (widget.preferences.getString(_exportDestinationKey) ==
+        _ExportDestination.gallery.name) {
+      _exportDestination = _ExportDestination.gallery;
+    }
     _footprint = _readFootprint();
     _loadAssets();
   }
@@ -1470,6 +1480,14 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
+  void _rememberExportDestination(_ExportDestination destination) {
+    if (_exportDestination == destination) return;
+    _exportDestination = destination;
+    unawaited(
+      widget.preferences.setString(_exportDestinationKey, destination.name),
+    );
+  }
+
   Future<void> _openExportSheet() async {
     if (_exporting || !_state.canExport) return;
     final destination = await showModalBottomSheet<_ExportDestination>(
@@ -1477,7 +1495,7 @@ class _EditorScreenState extends State<EditorScreen> {
       isScrollControlled: true,
       showDragHandle: true,
       builder: (sheetContext) {
-        var selectedDestination = _ExportDestination.files;
+        var selectedDestination = _exportDestination;
         return StatefulBuilder(
           builder: (sheetContext, setSheetState) {
             final scheme = Theme.of(sheetContext).colorScheme;
@@ -1702,9 +1720,11 @@ class _EditorScreenState extends State<EditorScreen> {
                             showSelectedIcon: false,
                             expandedInsets: EdgeInsets.zero,
                             onSelectionChanged: (selection) {
+                              final next = selection.first;
                               setSheetState(() {
-                                selectedDestination = selection.first;
+                                selectedDestination = next;
                               });
+                              _rememberExportDestination(next);
                             },
                           ),
                         ),
@@ -1743,6 +1763,7 @@ class _EditorScreenState extends State<EditorScreen> {
       },
     );
     if (destination == null || !mounted) return;
+    _rememberExportDestination(destination);
     await _export(destination);
   }
 

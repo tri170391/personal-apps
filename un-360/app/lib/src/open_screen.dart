@@ -627,6 +627,7 @@ class _OpenScreenState extends State<OpenScreen> {
             sourcePath: path,
             sourceName: _fileName ?? 'Panorama',
             projection: _projection,
+            preferences: widget.preferences,
           ),
         ),
       );
