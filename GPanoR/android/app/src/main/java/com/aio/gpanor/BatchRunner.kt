@@ -2,20 +2,31 @@ package com.aio.gpanor
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import android.system.Os
+import android.system.OsConstants
 import androidx.documentfile.provider.DocumentFile
 import com.aio.gpanor.core.NativeCore
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Paths
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-/** Stage inputs, run the native batch, then copy finished JPEGs to the selected tree. */
+/** Open seekable SAF inputs in place, stage the rest, then copy finished JPEGs to the selected tree. */
 object BatchRunner {
     private const val BUFFER_SIZE = 1 shl 20
+    private const val STALE_WORK_DIR_AGE_MS = 24L * 60L * 60L * 1000L
+
+    private data class DirectInput(
+        val link: File,
+        val descriptor: ParcelFileDescriptor,
+    )
 
     fun queryDisplayName(context: Context, uri: Uri): String? {
         context.contentResolver.query(
@@ -41,6 +52,16 @@ object BatchRunner {
         return lower.endsWith(".tif") || lower.endsWith(".tiff")
     }
 
+    /** Remove old batch work directories left behind by an earlier foreground-only process. */
+    fun cleanupStaleWorkDirs(context: Context) {
+        val cutoff = System.currentTimeMillis() - STALE_WORK_DIR_AGE_MS
+        context.cacheDir.listFiles()?.forEach { entry ->
+            if (entry.name.startsWith("batch-") && entry.lastModified() < cutoff) {
+                runCatching { entry.deleteRecursively() }
+            }
+        }
+    }
+
     fun run(
         context: Context,
         plan: BatchPlan,
@@ -48,6 +69,23 @@ object BatchRunner {
         onProgress: (ProgressInfo) -> Unit,
     ): BatchResult {
         val workDir = File(context.cacheDir, "batch-${plan.id}")
+        val directInputs = mutableListOf<DirectInput>()
+        try {
+            return runInWorkDir(context, plan, cancel, onProgress, workDir, directInputs)
+        } finally {
+            cleanupDirectInputs(directInputs)
+            runCatching { workDir.deleteRecursively() }
+        }
+    }
+
+    private fun runInWorkDir(
+        context: Context,
+        plan: BatchPlan,
+        cancel: AtomicBoolean,
+        onProgress: (ProgressInfo) -> Unit,
+        workDir: File,
+        directInputs: MutableList<DirectInput>,
+    ): BatchResult {
         val inputDir = File(workDir, "input").apply { mkdirs() }
         val outputDir = File(workDir, "output").apply { mkdirs() }
         val manifestFile = File(workDir, "manifest.json")
@@ -60,7 +98,18 @@ object BatchRunner {
             if (cancel.get()) return cancelledResult(plan.inputs.size)
             val stageName = uniqueStageName(selection.displayName, usedNames)
             val target = File(inputDir, stageName)
-            if (!target.isFile || target.length() == 0L) {
+            onProgress(
+                ProgressInfo(
+                    total = plan.inputs.size,
+                    processed = prepared,
+                    current = "Opening ${selection.displayName}",
+                    phase = "preparing",
+                )
+            )
+            val linked = runCatching {
+                tryDirectInput(context, selection.uri, target, directInputs)
+            }.getOrDefault(false)
+            if (!linked) {
                 onProgress(
                     ProgressInfo(
                         total = plan.inputs.size,
@@ -88,6 +137,23 @@ object BatchRunner {
 
         if (cancel.get()) return cancelledResult(plan.inputs.size)
 
+        var previews: List<OutputPreview> = emptyList()
+        val previewsByFile = linkedMapOf<String, OutputPreview>()
+        fun updatePreviews() {
+            val jpgs = outputDir.listFiles { file ->
+                file.isFile && file.name.endsWith(".jpg", ignoreCase = true)
+            } ?: emptyArray()
+            var changed = false
+            for (file in jpgs.sortedBy { it.lastModified() }) {
+                if (previewsByFile.put(file.name, OutputPreview(file.name, cachePath = file.absolutePath)) == null) {
+                    changed = true
+                }
+            }
+            if (changed) {
+                previews = previewsByFile.values.toList().takeLast(2).reversed()
+            }
+        }
+
         NativeCore.resetProgress()
         val manifestResult = AtomicReference<String?>(null)
         val workerError = AtomicReference<Throwable?>(null)
@@ -112,7 +178,10 @@ object BatchRunner {
 
         while (worker.isAlive) {
             if (cancel.get()) NativeCore.cancel()
-            parseProgress(NativeCore.pollProgress())?.let(onProgress)
+            updatePreviews()
+            parseProgress(NativeCore.pollProgress())?.let { progress ->
+                onProgress(progress.copy(previews = previews))
+            }
             try {
                 worker.join(250)
             } catch (interrupted: InterruptedException) {
@@ -122,7 +191,10 @@ object BatchRunner {
             }
         }
         worker.join()
-        parseProgress(NativeCore.pollProgress())?.let(onProgress)
+        updatePreviews()
+        parseProgress(NativeCore.pollProgress())?.let { progress ->
+            onProgress(progress.copy(previews = previews))
+        }
         workerError.get()?.let { throw it }
         val manifestJson = manifestResult.get()
             ?: throw IOException("Native batch returned no manifest")
@@ -153,6 +225,7 @@ object BatchRunner {
                     current = "Saving $outputName",
                     phase = "copying",
                     finished = false,
+                    previews = previews,
                 )
             )
 
@@ -245,6 +318,41 @@ object BatchRunner {
         )
     }
 
+    /** Give the native core a stable basename while pointing at the already-open SAF descriptor. */
+    private fun tryDirectInput(
+        context: Context,
+        uri: Uri,
+        target: File,
+        directInputs: MutableList<DirectInput>,
+    ): Boolean {
+        val descriptor = context.contentResolver.openFileDescriptor(uri, "r") ?: return false
+        try {
+            val size = Os.lseek(descriptor.fileDescriptor, 0, OsConstants.SEEK_END)
+            Os.lseek(descriptor.fileDescriptor, 0, OsConstants.SEEK_SET)
+            if (size < 0) {
+                descriptor.close()
+                return false
+            }
+            val link = Paths.get("/proc/self/fd/${descriptor.fd}")
+            runCatching { Files.deleteIfExists(target.toPath()) }
+            Files.createSymbolicLink(target.toPath(), link)
+            directInputs.add(DirectInput(target, descriptor))
+            return true
+        } catch (error: Exception) {
+            runCatching { Files.deleteIfExists(target.toPath()) }
+            runCatching { descriptor.close() }
+            return false
+        }
+    }
+
+    private fun cleanupDirectInputs(inputs: MutableList<DirectInput>) {
+        for (input in inputs) {
+            runCatching { Files.deleteIfExists(input.link.toPath()) }
+            runCatching { input.descriptor.close() }
+        }
+        inputs.clear()
+    }
+
     private fun parseProgress(value: String): ProgressInfo? {
         return runCatching {
             val json = JSONObject(value)
@@ -258,6 +366,7 @@ object BatchRunner {
                 current = json.optString("current"),
                 finished = json.optBoolean("finished"),
                 phase = "processing",
+                fileFraction = json.optDouble("fileFraction", 0.0).toFloat().coerceIn(0f, 1f),
             )
         }.getOrNull()
     }

@@ -195,6 +195,7 @@ fn run_batch(args: &[String]) -> Result<(), String> {
             input.display(),
             output.display()
         ),
+        BatchEvent::Progress { .. } => {},
         BatchEvent::Finished {
             index,
             total,

@@ -21,6 +21,14 @@ data class ProgressInfo(
     val current: String = "",
     val finished: Boolean = false,
     val phase: String = "processing",
+    val fileFraction: Float = 0f,
+    val previews: List<OutputPreview> = emptyList(),
+)
+
+data class OutputPreview(
+    val fileName: String,
+    val uri: Uri? = null,
+    val cachePath: String? = null,
 )
 
 data class OutputOutcome(
@@ -51,22 +59,9 @@ data class BatchResult(
     val coreDurationMs: Long? = null,
 )
 
-val ACTIVE_BATCH_PHASES = setOf("preparing", "processing", "copying")
-
-data class BatchState(
-    val phase: String,
-    val planId: String,
-    val total: Int = 0,
-    val processed: Int = 0,
-    val succeeded: Int = 0,
-    val skipped: Int = 0,
-    val failed: Int = 0,
-    val current: String = "",
-    val startedAtMs: Long = 0L,
-    val finishedAtMs: Long? = null,
-    val error: String? = null,
-    val cancelled: Boolean = false,
-    val result: BatchResult? = null,
-) {
-    val isActive: Boolean get() = phase in ACTIVE_BATCH_PHASES
-}
+fun previewsFor(result: BatchResult): List<OutputPreview> =
+    result.outcomes
+        .asReversed()
+        .filter { it.uri != null && (it.status == "success" || it.status == "skipped") }
+        .take(2)
+        .map { OutputPreview(it.outputName, uri = it.uri) }

@@ -1,5 +1,6 @@
 //! Batch job orchestration, naming, skip/overwrite rules and manifest output.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::{CoreError, Result};
-use crate::pipeline::{atomic_write, process_tiff_with_cancel, ProcessOptions};
+use crate::pipeline::{atomic_write, process_tiff_with_progress, ProcessOptions};
 use crate::profile::TemplateProfile;
 use crate::render::RenderBackend;
 
@@ -103,6 +104,11 @@ pub enum BatchEvent {
         total: usize,
         input: PathBuf,
         output: PathBuf,
+    },
+    Progress {
+        index: usize,
+        total: usize,
+        fraction: f32,
     },
     Finished {
         index: usize,
@@ -316,6 +322,7 @@ pub fn process_batch(
 #[derive(Debug)]
 enum BatchMessage {
     Started(usize),
+    Progress(usize, f32),
     Finished(usize, BatchFileEntry),
 }
 
@@ -329,6 +336,7 @@ fn process_batch_entry(
     profile: &TemplateProfile,
     options: &BatchOptions,
     stop: &AtomicBool,
+    on_progress: &mut dyn FnMut(f32),
 ) -> BatchFileEntry {
     let started = Instant::now();
     let mut entry = blank_entry(&inputs[index], &outputs[index]);
@@ -362,12 +370,18 @@ fn process_batch_entry(
                         backend: options.backend,
                         ..ProcessOptions::default()
                     };
-                    match process_tiff_with_cancel(
+                    let progress_cell = RefCell::new(on_progress);
+                    let progress = |fraction: f32| {
+                        let mut borrowed = progress_cell.borrow_mut();
+                        (*borrowed)(fraction);
+                    };
+                    match process_tiff_with_progress(
                         &inputs[index],
                         &outputs[index],
                         profile,
                         process_options,
                         Some(stop),
+                        Some(&progress),
                     ) {
                         Ok(report) => {
                             entry.status = BatchStatus::Success;
@@ -427,9 +441,26 @@ fn run_batch_sequential(
             input: inputs[index].clone(),
             output: outputs[index].clone(),
         });
-        let entry = process_batch_entry(
-            index, inputs, outputs, names, counts, profile, options, stop,
-        );
+        let entry = {
+            let mut on_file_progress = |fraction: f32| {
+                on_event(BatchEvent::Progress {
+                    index,
+                    total,
+                    fraction: fraction.clamp(0.0, 1.0),
+                });
+            };
+            process_batch_entry(
+                index,
+                inputs,
+                outputs,
+                names,
+                counts,
+                profile,
+                options,
+                stop,
+                &mut on_file_progress,
+            )
+        };
         on_event(BatchEvent::Finished {
             index,
             total,
@@ -480,9 +511,25 @@ fn run_batch_parallel(
                 if sender.send(BatchMessage::Started(index)).is_err() {
                     break;
                 }
-                let entry = process_batch_entry(
-                    index, inputs, outputs, names, counts, profile, options, stop,
-                );
+                let entry = {
+                    let mut on_file_progress = |fraction: f32| {
+                        let _ = sender.send(BatchMessage::Progress(
+                            index,
+                            fraction.clamp(0.0, 1.0),
+                        ));
+                    };
+                    process_batch_entry(
+                        index,
+                        inputs,
+                        outputs,
+                        names,
+                        counts,
+                        profile,
+                        options,
+                        stop,
+                        &mut on_file_progress,
+                    )
+                };
                 if sender
                     .send(BatchMessage::Finished(index, entry))
                     .is_err()
@@ -500,6 +547,13 @@ fn run_batch_parallel(
                     input: inputs[index].clone(),
                     output: outputs[index].clone(),
                 }),
+                Ok(BatchMessage::Progress(index, fraction)) => {
+                    on_event(BatchEvent::Progress {
+                        index,
+                        total,
+                        fraction,
+                    })
+                }
                 Ok(BatchMessage::Finished(index, entry)) => {
                     on_event(BatchEvent::Finished {
                         index,
@@ -713,7 +767,25 @@ mod tests {
         assert!(output_dir.join("alpha.jpg").is_file());
         assert!(output_dir.join("beta.jpg").is_file());
         assert!(outcome.manifest_path.is_file());
-        assert_eq!(events.len(), 4);
+        let lifecycle_events = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    BatchEvent::Started { .. } | BatchEvent::Finished { .. }
+                )
+            })
+            .count();
+        assert_eq!(lifecycle_events, 4);
+        let progress_events: Vec<f32> = events
+            .iter()
+            .filter_map(|event| match event {
+                BatchEvent::Progress { fraction, .. } => Some(*fraction),
+                _ => None,
+            })
+            .collect();
+        assert!(!progress_events.is_empty());
+        assert!(progress_events.last().copied().unwrap_or(0.0) >= 0.999);
 
         let second = process_batch(
             &[inputs_dir.join("alpha.tif"), inputs_dir.join("beta.tif")],
@@ -729,6 +801,62 @@ mod tests {
             .files
             .iter()
             .all(|entry| entry.status == BatchStatus::SkippedExisting));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_emits_monotonic_per_file_progress() {
+        let dir = temp_dir("progress");
+        let icc = srgb_icc_profile().unwrap();
+        let input = dir.join("scan.tif");
+        write_tiff(&input, &icc);
+        let output_dir = dir.join("outputs");
+        let mut fractions = Vec::new();
+        let outcome = process_batch(
+            &[input],
+            &small_profile(),
+            &cpu_options(&output_dir),
+            &mut |event| {
+                if let BatchEvent::Progress { fraction, .. } = event {
+                    fractions.push(fraction);
+                }
+            },
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(outcome.manifest.summary.succeeded, 1);
+        assert!(!fractions.is_empty());
+        assert!(fractions.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!(fractions.last().copied().unwrap_or(0.0) >= 0.999);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn batch_reads_a_symlink_to_an_open_descriptor() {
+        use std::fs::File;
+        use std::os::unix::fs::symlink;
+        use std::os::unix::io::AsRawFd;
+
+        let dir = temp_dir("procfd");
+        let icc = srgb_icc_profile().unwrap();
+        let source = dir.join("source.tif");
+        write_tiff(&source, &icc);
+        let opened = File::open(&source).unwrap();
+        let link = dir.join("linked.tif");
+        symlink(format!("/proc/self/fd/{}", opened.as_raw_fd()), &link).unwrap();
+        let output_dir = dir.join("outputs");
+        let outcome = process_batch(
+            &[link],
+            &small_profile(),
+            &cpu_options(&output_dir),
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(outcome.manifest.summary.succeeded, 1);
+        assert!(output_dir.join("linked.jpg").is_file());
+        drop(opened);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -833,13 +961,23 @@ mod tests {
             assert_eq!(Path::new(&entry.output), output_dir.join(format!("{name}.jpg")));
             assert_eq!(entry.status, BatchStatus::Success);
         }
-        assert_eq!(events.len(), 8);
+        let lifecycle_events = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    BatchEvent::Started { .. } | BatchEvent::Finished { .. }
+                )
+            })
+            .count();
+        assert_eq!(lifecycle_events, 8);
         let mut started = vec![0usize; 4];
         let mut finished = vec![0usize; 4];
         for event in &events {
             match event {
                 BatchEvent::Started { index, .. } => started[*index] += 1,
                 BatchEvent::Finished { index, .. } => finished[*index] += 1,
+                BatchEvent::Progress { .. } => {}
             }
         }
         assert_eq!(started, vec![1, 1, 1, 1]);

@@ -1,20 +1,22 @@
 package com.aio.gpanor
 
-import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,32 +57,37 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import com.aio.gpanor.core.NativeCore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.UUID
+import kotlin.math.roundToInt
 
 private val Black = Color(0xFF000000)
 private val Panel = Color(0xFF101112)
@@ -121,6 +128,7 @@ private fun GpanorTheme(content: @Composable () -> Unit) {
 private fun RootScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val prefs = remember { context.getSharedPreferences("gpanor_prefs", Context.MODE_PRIVATE) }
     var phase by remember { mutableStateOf(ScreenPhase.SETUP) }
     var inputs by remember { mutableStateOf(listOf<InputSelection>()) }
@@ -128,15 +136,27 @@ private fun RootScreen() {
     var outputLabel by remember { mutableStateOf("Choose output folder") }
     var overwrite by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(ProgressInfo()) }
+    var previews by remember { mutableStateOf(listOf<OutputPreview>()) }
     var result by remember { mutableStateOf<BatchResult?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
     var startedAt by remember { mutableLongStateOf(0L) }
-    var pendingStart by remember { mutableStateOf(false) }
-    var lastResumeAttempt by remember { mutableLongStateOf(0L) }
+    var activeCancel by remember { mutableStateOf<AtomicBoolean?>(null) }
     var fileMessage by remember { mutableStateOf<String?>(null) }
     var profileLine by remember { mutableStateOf("8256 x 6192 -> 7833 x 6216 | 215 deg HFOV") }
     val diagnosticsMetadata = remember(profileLine) { loadDiagnosticMetadata(context, profileLine) }
+
+    val latestCancel = rememberUpdatedState(activeCancel)
+    DisposableEffect(Unit) {
+        onDispose {
+            latestCancel.value?.set(true)
+            runCatching { NativeCore.cancel() }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { BatchRunner.cleanupStaleWorkDirs(context) }
+    }
 
     LaunchedEffect(Unit) {
         runCatching {
@@ -147,43 +167,6 @@ private fun RootScreen() {
             val outputH = json.optInt("outputHeight")
             val hfov = json.optString("outputHfovDeg")
             profileLine = "$sourceW x $sourceH -> $outputW x $outputH | $hfov deg HFOV"
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) { BatchStore.readState(context) }
-        if (loaded != null) {
-            if (loaded.isActive) {
-                val plan = withContext(Dispatchers.IO) { BatchStore.readPlan(context) }
-                if (plan == null) {
-                    error = "The previous batch could not be resumed."
-                    phase = ScreenPhase.FINISHED
-                } else {
-                    phase = ScreenPhase.PROCESSING
-                    startedAt = loaded.startedAtMs
-                    progress = ProgressInfo(
-                        total = loaded.total,
-                        processed = loaded.processed,
-                        succeeded = loaded.succeeded,
-                        skipped = loaded.skipped,
-                        failed = loaded.failed,
-                        current = loaded.current,
-                        phase = loaded.phase,
-                    )
-                    if (!BatchService.isActive()) {
-                        runCatching { BatchService.start(context) }
-                    }
-                }
-            } else {
-                phase = ScreenPhase.FINISHED
-                result = loaded.result
-                error = loaded.error
-                loaded.finishedAtMs?.let { finished ->
-                    if (loaded.startedAtMs > 0L) {
-                        elapsedSeconds = ((finished - loaded.startedAtMs).coerceAtLeast(0L) / 1000L)
-                    }
-                }
-            }
         }
     }
 
@@ -249,6 +232,7 @@ private fun RootScreen() {
     }
 
     fun beginBatch() {
+        if (phase == ScreenPhase.PROCESSING) return
         val tree = outputTree ?: return
         if (inputs.isEmpty()) return
         val plan = BatchPlan(
@@ -258,111 +242,54 @@ private fun RootScreen() {
             overwrite = overwrite,
         )
         val now = System.currentTimeMillis()
-        val state = BatchState(
-            phase = "preparing",
-            planId = plan.id,
-            total = inputs.size,
-            current = "Preparing files...",
-            startedAtMs = now,
-        )
-        try {
-            BatchStore.writePlan(context, plan)
-            BatchStore.writeState(context, state)
-        } catch (failure: Throwable) {
-            fileMessage = "Could not start the batch: ${failure.message}"
-            return
-        }
+        val token = AtomicBoolean(false)
+        activeCancel = token
         result = null
         error = null
+        previews = emptyList()
         progress = ProgressInfo(total = inputs.size, phase = "preparing", current = "Preparing files...")
         startedAt = now
         elapsedSeconds = 0L
-        lastResumeAttempt = 0L
         phase = ScreenPhase.PROCESSING
-        runCatching { BatchService.start(context) }.onFailure { failure ->
-            val message = failure.message ?: failure.toString()
-            runCatching {
-                BatchStore.writeState(
-                    context,
-                    state.copy(phase = "error", error = message, finishedAtMs = System.currentTimeMillis()),
-                )
+        scope.launch {
+            var failure: Throwable? = null
+            val batchResult = try {
+                withContext(Dispatchers.IO) {
+                    BatchRunner.run(context, plan, token) { update ->
+                        mainHandler.post {
+                            if (activeCancel === token) {
+                                progress = update
+                                previews = update.previews
+                                elapsedSeconds = ((System.currentTimeMillis() - startedAt).coerceAtLeast(0L) / 1000L)
+                            }
+                        }
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                failure = error
+                null
             }
-            error = message
+            if (activeCancel !== token) return@launch
+            activeCancel = null
+            error = failure?.message ?: failure?.toString()
+            result = batchResult
+            previews = batchResult?.let(::previewsFor).orEmpty()
+            progress = progress.copy(phase = "finished", finished = true)
+            elapsedSeconds = ((System.currentTimeMillis() - startedAt).coerceAtLeast(0L) / 1000L)
             phase = ScreenPhase.FINISHED
         }
     }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { _ ->
-        if (pendingStart) {
-            pendingStart = false
-            beginBatch()
-        }
-    }
-
     fun startBatch() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            pendingStart = true
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            beginBatch()
-        }
-    }
-
-    LaunchedEffect(phase) {
-        if (phase != ScreenPhase.PROCESSING) return@LaunchedEffect
-        while (phase == ScreenPhase.PROCESSING) {
-            val state = withContext(Dispatchers.IO) { BatchStore.readState(context) }
-            if (state != null) {
-                startedAt = state.startedAtMs.takeIf { it > 0 } ?: startedAt
-                if (state.isActive) {
-                    progress = ProgressInfo(
-                        total = state.total,
-                        processed = state.processed,
-                        succeeded = state.succeeded,
-                        skipped = state.skipped,
-                        failed = state.failed,
-                        current = state.current,
-                        phase = state.phase,
-                    )
-                } else {
-                    result = state.result
-                    error = state.error
-                    state.finishedAtMs?.let { finished ->
-                        if (state.startedAtMs > 0L) {
-                            elapsedSeconds = ((finished - state.startedAtMs).coerceAtLeast(0L) / 1000L)
-                        }
-                    }
-                    phase = ScreenPhase.FINISHED
-                    break
-                }
-            }
-            elapsedSeconds = ((System.currentTimeMillis() - startedAt).coerceAtLeast(0L) / 1000L)
-            val now = System.currentTimeMillis()
-            if (!BatchService.isActive() && now - lastResumeAttempt > 3000L) {
-                lastResumeAttempt = now
-                val planExists = withContext(Dispatchers.IO) { BatchStore.readPlan(context) != null }
-                if (planExists) {
-                    runCatching { BatchService.start(context) }.onFailure { failure ->
-                        error = failure.message ?: failure.toString()
-                        phase = ScreenPhase.FINISHED
-                    }
-                } else {
-                    error = "The batch could not be resumed."
-                    phase = ScreenPhase.FINISHED
-                }
-                if (phase != ScreenPhase.PROCESSING) break
-            }
-            delay(400L)
-        }
+        beginBatch()
     }
 
     fun cancelBatch() {
-        runCatching { BatchService.cancel(context) }
+        activeCancel?.set(true)
+        runCatching { NativeCore.cancel() }
+        progress = progress.copy(current = "Cancelling...")
     }
 
     fun openSource() {
@@ -405,25 +332,26 @@ private fun RootScreen() {
             )
             ScreenPhase.PROCESSING -> ProcessingScreen(
                 progress = progress,
+                previews = previews,
                 elapsedSeconds = elapsedSeconds,
                 onCancel = ::cancelBatch,
             )
             ScreenPhase.FINISHED -> FinishedScreen(
                 result = result,
+                previews = previews,
                 error = error,
                 diagnosticsText = diagnosticsReport,
                 onCopyDiagnostics = ::copyDiagnostics,
                 onOpen = ::openOutput,
                 onNewBatch = {
-                    runCatching { BatchStore.clearState(context) }
                     phase = ScreenPhase.SETUP
                     result = null
                     error = null
                     inputs = emptyList()
+                    previews = emptyList()
                     progress = ProgressInfo()
                     startedAt = 0L
                     elapsedSeconds = 0L
-                    pendingStart = false
                     fileMessage = null
                 },
             )
@@ -542,21 +470,30 @@ private fun SetupScreen(
 @Composable
 private fun ProcessingScreen(
     progress: ProgressInfo,
+    previews: List<OutputPreview>,
     elapsedSeconds: Long,
     onCancel: () -> Unit,
 ) {
     val determinate = progress.phase != "copying" && progress.total > 0
+    val fileFraction = progress.fileFraction.coerceIn(0f, 1f)
     Column(
-        modifier = Modifier.fillMaxSize().padding(28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Text("Output previews", color = Color.White, style = MaterialTheme.typography.titleLarge)
+        Row(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutputPreviewPane(previews.getOrNull(0), Modifier.weight(1f).fillMaxHeight())
+            OutputPreviewPane(previews.getOrNull(1), Modifier.weight(1f).fillMaxHeight())
+        }
         Card(
-            modifier = Modifier.fillMaxWidth(0.7f),
+            modifier = Modifier.fillMaxWidth(0.74f).align(Alignment.CenterHorizontally),
             colors = CardDefaults.cardColors(containerColor = Panel),
             shape = RoundedCornerShape(18.dp),
         ) {
-            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Processing", color = Color.White, style = MaterialTheme.typography.headlineSmall)
                 Text(
                     when (progress.phase) {
@@ -585,8 +522,20 @@ private fun ProcessingScreen(
                 if (progress.current.isNotBlank()) {
                     Text(progress.current, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
+                if (progress.phase == "processing") {
+                    LinearProgressIndicator(
+                        progress = { fileFraction },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Teal,
+                    )
+                    Text(
+                        "Current file ${(fileFraction * 100).roundToInt()}%",
+                        color = Muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 Text(
-                    "You can leave GPanoR; the batch continues with a notification.",
+                    "Keep GPanoR open; this foreground batch stops if the app is closed.",
                     color = Muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -603,6 +552,7 @@ private fun ProcessingScreen(
 @Composable
 private fun FinishedScreen(
     result: BatchResult?,
+    previews: List<OutputPreview>,
     error: String?,
     diagnosticsText: String,
     onCopyDiagnostics: () -> Unit,
@@ -669,6 +619,22 @@ private fun FinishedScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            Text("Latest output previews", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth().height(210.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutputPreviewPane(
+                    previews.getOrNull(0),
+                    Modifier.weight(1f).fillMaxHeight(),
+                    emptyLabel = "No output",
+                )
+                OutputPreviewPane(
+                    previews.getOrNull(1),
+                    Modifier.weight(1f).fillMaxHeight(),
+                    emptyLabel = "No output",
+                )
+            }
             LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(result.outcomes) { outcome ->
                     Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -732,6 +698,83 @@ private fun FinishedScreen(
             },
             containerColor = PanelRaised,
         )
+    }
+}
+
+@Composable
+private fun OutputPreviewPane(
+    preview: OutputPreview?,
+    modifier: Modifier = Modifier,
+    emptyLabel: String = "Waiting for output",
+) {
+    val context = LocalContext.current
+    val sourceKey = preview?.uri?.toString() ?: preview?.cachePath
+    var bitmap by remember(sourceKey) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(sourceKey) { mutableStateOf(false) }
+    LaunchedEffect(sourceKey) {
+        bitmap = null
+        failed = false
+        val current = preview ?: return@LaunchedEffect
+        if (sourceKey == null) return@LaunchedEffect
+        val decoded = withContext(Dispatchers.IO) {
+            runCatching { loadPreviewBitmap(context, current) }.getOrNull()
+        }
+        bitmap = decoded
+        failed = decoded == null
+    }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            preview?.fileName ?: emptyLabel,
+            color = if (preview == null) Muted else Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Box(
+            modifier = Modifier.fillMaxWidth().weight(1f).background(Panel, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            val image = bitmap
+            when {
+                preview == null -> Text(emptyLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
+                sourceKey == null -> Text("Preview unavailable", color = Muted, style = MaterialTheme.typography.bodySmall)
+                image != null -> Image(
+                    bitmap = image.asImageBitmap(),
+                    contentDescription = "Processed GPano panorama",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                )
+                failed -> Text("Preview unavailable", color = Muted, style = MaterialTheme.typography.bodySmall)
+                else -> Text("Loading preview…", color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+private fun loadPreviewBitmap(context: Context, preview: OutputPreview): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    if (preview.uri != null) {
+        val opened = context.contentResolver.openInputStream(preview.uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        if (opened == null) return null
+    } else {
+        val path = preview.cachePath ?: return null
+        if (!File(path).isFile) return null
+        BitmapFactory.decodeFile(path, bounds)
+    }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > 1400 || bounds.outHeight / sample > 900) {
+        sample *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return if (preview.uri != null) {
+        context.contentResolver.openInputStream(preview.uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, options)
+        }
+    } else {
+        BitmapFactory.decodeFile(preview.cachePath, options)
     }
 }
 

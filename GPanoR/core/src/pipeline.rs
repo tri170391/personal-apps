@@ -1,17 +1,18 @@
 //! End-to-end pipeline for one TIFF: fixed template geometry, ICC-managed
 //! sRGB, no exposure/tone, GPU-default/CPU-fallback remap, GPano JPEG output.
 
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::colour::{build_source_colour_lut, linearize_source, srgb_icc_profile};
 use crate::error::{CoreError, Result};
-use crate::gpu::{render_gpu_ewa, GPU_BACKEND_NAME};
+use crate::gpu::{render_gpu_ewa_with_progress, GPU_BACKEND_NAME};
 use crate::jpeg::{encode_jpeg_with_metadata, JpegMetadata};
 use crate::metadata::{encode_exif_for_output, read_source_metadata, SourceMetadata};
 use crate::profile::TemplateProfile;
-use crate::render::{render_cpu_ewa_with_cancel, RenderBackend};
+use crate::render::{render_cpu_ewa_with_progress, RenderBackend};
 use crate::tiff_source::decode_tiff;
 use crate::xmp::output_xmp;
 
@@ -65,7 +66,30 @@ pub fn process_tiff_with_cancel(
     options: ProcessOptions,
     cancel: Option<&AtomicBool>,
 ) -> Result<ProcessReport> {
+    process_tiff_with_progress(input, output, profile, options, cancel, None)
+}
+
+/// Process one TIFF with cancellation and clamped, monotonic 0..1 progress callbacks.
+pub fn process_tiff_with_progress(
+    input: &Path,
+    output: &Path,
+    profile: &TemplateProfile,
+    options: ProcessOptions,
+    cancel: Option<&AtomicBool>,
+    progress: Option<&dyn Fn(f32)>,
+) -> Result<ProcessReport> {
     let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+    let last_progress = Cell::new(0.0f32);
+    let report = |fraction: f32| {
+        if let Some(callback) = progress {
+            let clamped = fraction.clamp(0.0, 1.0);
+            if clamped > last_progress.get() + 0.001 {
+                last_progress.set(clamped);
+                callback(clamped);
+            }
+        }
+    };
+    report(0.0);
     if cancelled() {
         return Err(CoreError::Cancelled);
     }
@@ -76,6 +100,7 @@ pub fn process_tiff_with_cancel(
         )));
     }
     let decoded = decode_tiff(input)?;
+    report(0.16);
     if cancelled() {
         return Err(CoreError::Cancelled);
     }
@@ -96,60 +121,81 @@ pub fn process_tiff_with_cancel(
         exif,
         warnings: mut warnings,
     } = read_source_metadata(input)?;
+    report(0.20);
     if cancelled() {
         return Err(CoreError::Cancelled);
     }
     let (rendered, backend, fallback_reason) = match options.backend {
         RenderBackend::Cpu => {
             let linear = linearize_source(decoded.width, decoded.height, &decoded.rgb16, &icc)?;
+            report(0.28);
             if cancelled() {
                 return Err(CoreError::Cancelled);
             }
-            (
-                render_cpu_ewa_with_cancel(profile, &linear, cancel)?,
-                "cpu-ewa",
-                None,
-            )
+            let render_report = |fraction: f32| report(0.28 + 0.57 * fraction);
+            let rendered = render_cpu_ewa_with_progress(
+                profile,
+                &linear,
+                cancel,
+                Some(&render_report),
+            )?;
+            report(0.85);
+            (rendered, "cpu-ewa", None)
         }
         RenderBackend::Gpu => {
             let lut = build_source_colour_lut(&icc)?;
+            report(0.26);
             if cancelled() {
                 return Err(CoreError::Cancelled);
             }
-            (
-                render_gpu_ewa(profile, &decoded.rgb16, &lut)
-                    .map_err(|error| CoreError::Gpu(error.to_string()))?,
-                GPU_BACKEND_NAME,
-                None,
+            let render_report = |fraction: f32| report(0.26 + 0.59 * fraction);
+            let rendered = render_gpu_ewa_with_progress(
+                profile,
+                &decoded.rgb16,
+                &lut,
+                Some(&render_report),
             )
+            .map_err(|error| CoreError::Gpu(error.to_string()))?;
+            report(0.85);
+            (rendered, GPU_BACKEND_NAME, None)
         }
         RenderBackend::Auto => {
             let lut = build_source_colour_lut(&icc)?;
+            report(0.26);
             if cancelled() {
                 return Err(CoreError::Cancelled);
             }
-            match render_gpu_ewa(profile, &decoded.rgb16, &lut) {
+            let gpu_report = |fraction: f32| report(0.26 + 0.59 * fraction);
+            match render_gpu_ewa_with_progress(
+                profile,
+                &decoded.rgb16,
+                &lut,
+                Some(&gpu_report),
+            ) {
                 Ok(rendered) => {
                     if cancelled() {
                         return Err(CoreError::Cancelled);
                     }
+                    report(0.85);
                     (rendered, GPU_BACKEND_NAME, None)
                 }
                 Err(error) => {
                     let linear =
                         linearize_source(decoded.width, decoded.height, &decoded.rgb16, &icc)?;
+                    report(0.28);
                     if cancelled() {
                         return Err(CoreError::Cancelled);
                     }
-                    (
-                        render_cpu_ewa_with_cancel(profile, &linear, cancel)?,
-                        "cpu-ewa",
-                        Some(error.to_string()),
-                    )
+                    let cpu_report = |fraction: f32| report(0.28 + 0.57 * fraction);
+                    let rendered =
+                        render_cpu_ewa_with_progress(profile, &linear, cancel, Some(&cpu_report))?;
+                    report(0.85);
+                    (rendered, "cpu-ewa", Some(error.to_string()))
                 }
             }
         }
     };
+    report(0.86);
     if cancelled() {
         return Err(CoreError::Cancelled);
     }
@@ -164,6 +210,7 @@ pub fn process_tiff_with_cancel(
         )
     });
     let srgb_icc = srgb_icc_profile()?;
+    report(0.90);
     let jpeg = encode_jpeg_with_metadata(
         &rendered,
         &srgb_icc,
@@ -174,10 +221,12 @@ pub fn process_tiff_with_cancel(
         },
         options.quality,
     )?;
+    report(0.99);
     if cancelled() {
         return Err(CoreError::Cancelled);
     }
     atomic_write(output, &jpeg)?;
+    report(1.0);
     Ok(ProcessReport {
         output: output.to_path_buf(),
         width: rendered.width,

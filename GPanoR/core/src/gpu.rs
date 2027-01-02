@@ -45,7 +45,25 @@ pub fn render_gpu_ewa(
     rgb16: &[u16],
     colour_lut: &SourceColourLut,
 ) -> std::result::Result<Rgb8Image, GpuError> {
-    render_gpu_ewa_with_options(profile, rgb16, colour_lut, false, false, GPU_TILE_SIZE)
+    render_gpu_ewa_with_progress(profile, rgb16, colour_lut, None)
+}
+
+/// GPU EWA render with 0..1 progress callbacks per completed tile.
+pub fn render_gpu_ewa_with_progress(
+    profile: &TemplateProfile,
+    rgb16: &[u16],
+    colour_lut: &SourceColourLut,
+    progress: Option<&dyn Fn(f32)>,
+) -> std::result::Result<Rgb8Image, GpuError> {
+    render_gpu_ewa_with_options(
+        profile,
+        rgb16,
+        colour_lut,
+        false,
+        false,
+        GPU_TILE_SIZE,
+        progress,
+    )
 }
 
 #[cfg(test)]
@@ -54,7 +72,15 @@ pub(crate) fn render_gpu_ewa_for_test(
     rgb16: &[u16],
     colour_lut: &SourceColourLut,
 ) -> std::result::Result<Rgb8Image, GpuError> {
-    render_gpu_ewa_with_options(profile, rgb16, colour_lut, true, true, GPU_TEST_TILE_SIZE)
+    render_gpu_ewa_with_options(
+        profile,
+        rgb16,
+        colour_lut,
+        true,
+        true,
+        GPU_TEST_TILE_SIZE,
+        None,
+    )
 }
 
 fn render_gpu_ewa_with_options(
@@ -64,6 +90,7 @@ fn render_gpu_ewa_with_options(
     allow_software: bool,
     force_fallback_adapter: bool,
     tile_size: u32,
+    progress: Option<&dyn Fn(f32)>,
 ) -> std::result::Result<Rgb8Image, GpuError> {
     if rgb16.len() != profile.source.width as usize * profile.source.height as usize * 3 {
         return Err(GpuError::Failed(format!(
@@ -216,7 +243,8 @@ fn render_gpu_ewa_with_options(
     let source_height = profile.source.height as f32;
     let source_width_usize = profile.source.width as usize;
     let mut pixels = vec![[0u8; 3]; out_w as usize * out_h as usize];
-    for tile in &tiles {
+    let tile_total = tiles.len().max(1);
+    for (tile_index, tile) in tiles.iter().enumerate() {
         if tile.source_w == 0 || tile.source_h == 0 {
             continue;
         }
@@ -353,6 +381,12 @@ fn render_gpu_ewa_with_options(
         }
         drop(view);
         staging_buffer.unmap();
+        if let Some(callback) = progress {
+            callback(((tile_index + 1) as f32 / tile_total as f32).clamp(0.0, 1.0));
+        }
+    }
+    if let Some(callback) = progress {
+        callback(1.0);
     }
     Ok(Rgb8Image {
         width: out_w,

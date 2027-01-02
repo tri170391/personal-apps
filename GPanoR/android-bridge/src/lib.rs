@@ -23,6 +23,8 @@ struct Progress {
     skipped: usize,
     cancelled: usize,
     current: String,
+    current_index: Option<usize>,
+    file_fraction: f32,
     finished: bool,
 }
 
@@ -41,6 +43,7 @@ fn progress_json() -> String {
         "skipped": state.skipped,
         "cancelled": state.cancelled,
         "current": state.current,
+        "fileFraction": state.file_fraction,
         "finished": state.finished,
     })
     .to_string()
@@ -113,18 +116,32 @@ fn run_batch_inner(
         let mut state = progress().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         match event {
             BatchEvent::Started {
+                index,
                 total,
                 input,
-                .. 
+                ..
             } => {
                 state.total = total;
+                state.current_index = Some(index);
+                state.file_fraction = 0.0;
                 state.current = input
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
             }
-            BatchEvent::Finished { entry, .. } => {
+            BatchEvent::Progress {
+                index, fraction, ..
+            } => {
+                if state.current_index == Some(index) {
+                    state.file_fraction = fraction.clamp(0.0, 1.0);
+                }
+            }
+            BatchEvent::Finished { index, entry, .. } => {
                 state.processed += 1;
+                if state.current_index == Some(index) {
+                    state.current_index = None;
+                    state.file_fraction = 1.0;
+                }
                 match entry.status {
                     BatchStatus::Success => state.succeeded += 1,
                     BatchStatus::SkippedExisting => state.skipped += 1,

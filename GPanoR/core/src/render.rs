@@ -88,6 +88,16 @@ pub fn render_cpu_ewa_with_cancel(
     source: &LinearImage,
     cancel: Option<&AtomicBool>,
 ) -> Result<Rgb8Image> {
+    render_cpu_ewa_with_progress(profile, source, cancel, None)
+}
+
+/// EWA reference render with optional cancellation and 0..1 progress callbacks.
+pub fn render_cpu_ewa_with_progress(
+    profile: &TemplateProfile,
+    source: &LinearImage,
+    cancel: Option<&AtomicBool>,
+    progress: Option<&dyn Fn(f32)>,
+) -> Result<Rgb8Image> {
     if source.width != profile.source.width || source.height != profile.source.height {
         return Err(CoreError::DimensionMismatch {
             width: source.width,
@@ -99,6 +109,7 @@ pub fn render_cpu_ewa_with_cancel(
     let out_w = profile.cropped_width();
     let out_h = profile.cropped_height();
     let mut pixels = Vec::with_capacity(out_w as usize * out_h as usize);
+    let progress_stride = (out_h / 100).max(1);
     for y in 0..out_h {
         if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return Err(CoreError::Cancelled);
@@ -121,6 +132,14 @@ pub fn render_cpu_ewa_with_cancel(
             };
             pixels.push(rgb);
         }
+        if y % progress_stride == 0 {
+            if let Some(callback) = progress {
+                callback(((y + 1) as f32 / out_h as f32).clamp(0.0, 1.0));
+            }
+        }
+    }
+    if let Some(callback) = progress {
+        callback(1.0);
     }
     Ok(Rgb8Image {
         width: out_w,
