@@ -63,7 +63,9 @@ to build and test the core and CLI. Mesa is a CI test dependency and is not
 part of the GPanoR application. The Android shell is built with the Android
 SDK/NDK, Gradle, the Android Gradle Plugin and Kotlin; those build tools are
 not part of the Rust core. Its runtime AndroidX, Compose, Material, Kotlin
-standard-library and coroutine dependencies are listed below.
+standard-library and coroutine dependencies are listed below. The Android
+shell's JVM diagnostics tests use JUnit 4.13.2 and Hamcrest Core 1.3; these are
+test/CI dependencies fetched by Gradle and are not packaged in the APK.
 
 ## GPanoR Android shell
 
