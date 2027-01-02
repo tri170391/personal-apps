@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'export_dialog.dart';
 import 'gallery_saver.dart';
 import 'minimap.dart';
+import 'relative_knob.dart';
 import 'rust/api/editor.dart';
 import 'rust/api/source.dart';
 import 'temp_cleanup.dart';
@@ -776,22 +777,17 @@ class _EditorScreenState extends State<EditorScreen> {
             'Horizon',
             style: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 3,
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-                overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-              ),
-              child: Slider(
-                value: value,
-                min: -180,
-                max: 180,
-                onChanged: _setHorizon,
-              ),
-            ),
+          const Spacer(),
+          RelativeKnob(
+            value: value,
+            minimum: -180,
+            maximum: 180,
+            onChanged: _setHorizon,
+            size: 44,
+            semanticLabel: 'Horizon',
+            semanticValue: _signedDegrees(value),
           ),
+          const SizedBox(width: 8),
           SizedBox(
             width: 64,
             child: Text(
@@ -879,7 +875,7 @@ class _EditorScreenState extends State<EditorScreen> {
           const SizedBox(height: 14),
           Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
           const SizedBox(height: 8),
-          _buildFramingSection(context, scheme, textTheme),
+          _buildFramingSection(scheme, textTheme),
           const SizedBox(height: 14),
           Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
           const SizedBox(height: 8),
@@ -897,12 +893,11 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Widget _buildFocalSection(
-    BuildContext context,
     ColorScheme scheme,
     TextTheme textTheme,
   ) {
     if (_usesDirectFov) {
-      return _buildDirectFovSection(context, scheme, textTheme);
+      return _buildDirectFovSection(scheme, textTheme);
     }
     final minimum = _state.minFocal35Mm;
     final maximum = _state.maxFocal35Mm;
@@ -916,48 +911,54 @@ class _EditorScreenState extends State<EditorScreen> {
         _panelLabel(scheme, textTheme, 'FOCAL LENGTH'),
         const SizedBox(height: 8),
         Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Text(
-              '${_formatFocal(_state.focal35Mm)} mm',
-              style: textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_formatFocal(_state.focal35Mm)} mm',
+                    style: textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    '35 mm equivalent',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Text(
+                        'Wide',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        'Telephoto',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
-            const SizedBox(width: 8),
-            Text(
-              '35 mm equivalent',
-              style: textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 2),
-        SliderTheme(
-          data: _compactSliderTheme(context),
-          child: Slider(
-            value: hasRange ? _focalT() : 0.5,
-            min: 0,
-            max: 1,
-            onChanged: hasRange ? _setFocal : null,
-          ),
-        ),
-        Row(
-          children: [
-            Text(
-              'Wide',
-              style: textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            const Spacer(),
-            Text(
-              'Telephoto',
-              style: textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
+            const SizedBox(width: 12),
+            RelativeKnob(
+              value: hasRange ? _focalT() : 0.5,
+              minimum: 0,
+              maximum: 1,
+              onChanged: hasRange ? _setFocal : null,
+              size: 60,
+              semanticLabel: 'Focal length',
+              semanticValue: '${_formatFocal(_state.focal35Mm)} mm',
             ),
           ],
         ),
@@ -973,7 +974,6 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Widget _buildDirectFovSection(
-    BuildContext context,
     ColorScheme scheme,
     TextTheme textTheme,
   ) {
@@ -988,34 +988,57 @@ class _EditorScreenState extends State<EditorScreen> {
       children: [
         _panelLabel(scheme, textTheme, 'HORIZONTAL FIELD OF VIEW'),
         const SizedBox(height: 8),
-        Text(
-          '${_state.hfovDeg.toStringAsFixed(1)}°',
-          style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-        ),
-        Text(
-          _isCylindrical ? 'Cylindrical crop' : 'Stereographic view',
-          style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-        ),
-        const SizedBox(height: 2),
-        SliderTheme(
-          data: _compactSliderTheme(context),
-          child: Slider(
-            value: hasRange ? _directFovT() : 0.5,
-            min: 0,
-            max: 1,
-            onChanged: hasRange ? _setDirectFov : null,
-          ),
-        ),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Text(
-              'Narrow',
-              style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_state.hfovDeg.toStringAsFixed(1)}°',
+                    style: textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    _isCylindrical
+                        ? 'Cylindrical crop'
+                        : 'Stereographic view',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Text(
+                        'Narrow',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        'Wide',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-            const Spacer(),
-            Text(
-              'Wide',
-              style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            const SizedBox(width: 12),
+            RelativeKnob(
+              value: hasRange ? _directFovT() : 0.5,
+              minimum: 0,
+              maximum: 1,
+              onChanged: hasRange ? _setDirectFov : null,
+              size: 60,
+              semanticLabel: 'Field of view',
+              semanticValue: '${_state.hfovDeg.toStringAsFixed(1)}°',
             ),
           ],
         ),
@@ -1031,7 +1054,6 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Widget _buildFramingSection(
-    BuildContext context,
     ColorScheme scheme,
     TextTheme textTheme,
   ) {
@@ -1040,17 +1062,16 @@ class _EditorScreenState extends State<EditorScreen> {
       children: [
         _panelLabel(scheme, textTheme, 'FRAMING'),
         const SizedBox(height: 8),
-        _buildFocalSection(context, scheme, textTheme),
+        _buildFocalSection(scheme, textTheme),
         const SizedBox(height: 12),
         Divider(color: scheme.outlineVariant.withValues(alpha: 0.2)),
         const SizedBox(height: 8),
-        _buildFineControls(context, scheme, textTheme),
+        _buildFineControls(scheme, textTheme),
       ],
     );
   }
 
   Widget _buildFineControls(
-    BuildContext context,
     ColorScheme scheme,
     TextTheme textTheme,
   ) {
@@ -1060,7 +1081,6 @@ class _EditorScreenState extends State<EditorScreen> {
         _panelLabel(scheme, textTheme, 'YAW & PITCH'),
         const SizedBox(height: 6),
         _buildAngleControl(
-          context,
           scheme,
           textTheme,
           label: 'Yaw',
@@ -1069,8 +1089,8 @@ class _EditorScreenState extends State<EditorScreen> {
           maximum: 180,
           onChanged: _setYaw,
         ),
+        const SizedBox(height: 8),
         _buildAngleControl(
-          context,
           scheme,
           textTheme,
           label: 'Pitch',
@@ -1084,7 +1104,6 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Widget _buildAngleControl(
-    BuildContext context,
     ColorScheme scheme,
     TextTheme textTheme, {
     required String label,
@@ -1096,41 +1115,39 @@ class _EditorScreenState extends State<EditorScreen> {
     final clamped = value.isFinite
         ? value.clamp(minimum, maximum).toDouble()
         : 0.0;
-    return Column(
+    return Row(
       children: [
-        Row(
-          children: [
-            Text(
-              label,
-              style: textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
-            ),
-            const Spacer(),
-            Text(
-              _signedDegrees(clamped),
-              style: textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
-            ),
-          ],
-        ),
-        SliderTheme(
-          data: _compactSliderTheme(context),
-          child: Slider(
-            value: clamped,
-            min: minimum,
-            max: maximum,
-            onChanged: onChanged,
+              const SizedBox(height: 2),
+              Text(
+                _signedDegrees(clamped),
+                style: textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ),
         ),
+        const SizedBox(width: 12),
+        RelativeKnob(
+          value: clamped,
+          minimum: minimum,
+          maximum: maximum,
+          onChanged: onChanged,
+          size: 48,
+          semanticLabel: label,
+          semanticValue: _signedDegrees(clamped),
+        ),
       ],
-    );
-  }
-
-  SliderThemeData _compactSliderTheme(BuildContext context) {
-    return SliderTheme.of(context).copyWith(
-      trackHeight: 3,
-      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-      overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
     );
   }
 
