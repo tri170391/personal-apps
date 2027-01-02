@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           exiftool -s -FileName -FileSize -ImageWidth -ImageHeight -Orientation -ColorSpace -'ICC_Profile:ProfileDescription' /tmp/golden/DSCF7889-gpanor.jpg
-          exiftool -s -GPano:all /tmp/golden/DSCF7889-gpanor.jpg
+          exiftool -s -XMP-GPano:all /tmp/golden/DSCF7889-gpanor.jpg
           mkdir -p golden-out
           cp /tmp/golden/DSCF7889-gpanor.jpg golden-out/
           ls -lh golden-out
@@ -70,7 +70,7 @@ jobs:
           def read_metadata(path):
               command = [
                   "exiftool", "-j", "-ImageWidth", "-ImageHeight", "-Orientation",
-                  "-ColorSpace", "-ICC_Profile:ProfileDescription", "-GPano:all", path,
+                  "-ColorSpace", "-ICC_Profile:ProfileDescription", "-XMP-GPano:all", path,
               ]
               return json.loads(subprocess.check_output(command, text=True))[0]
 
@@ -78,7 +78,7 @@ jobs:
           produced = read_metadata("/tmp/golden/DSCF7889-gpanor.jpg")
 
           def field(meta, key):
-              for candidate in (key, f"GPano:{key}"):
+              for candidate in (key, f"GPano:{key}", f"XMP-GPano:{key}"):
                   if candidate in meta:
                       return meta[candidate]
               return None

@@ -78,6 +78,7 @@ private val PanelRaised = Color(0xFF17191A)
 private val Teal = Color(0xFF35C7B4)
 private val Muted = Color(0xFF929A9B)
 private val ErrorRed = Color(0xFFFF8A80)
+private const val SOURCE_URL = "https://github.com/tri170391/personal-apps/tree/main/GPanoR"
 
 private enum class ScreenPhase { SETUP, PROCESSING, FINISHED }
 
@@ -343,6 +344,11 @@ private fun RootScreen() {
         runCatching { BatchService.cancel(context) }
     }
 
+    fun openSource() {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SOURCE_URL))) }
+            .onFailure { fileMessage = "No browser is available" }
+    }
+
     fun openOutput(uri: Uri) {
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/jpeg")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -364,6 +370,7 @@ private fun RootScreen() {
                 onChooseOutput = { pickOutput.launch(null) },
                 onOverwriteChange = { overwrite = it },
                 onStart = ::startBatch,
+                onOpenSource = ::openSource,
             )
             ScreenPhase.PROCESSING -> ProcessingScreen(
                 progress = progress,
@@ -404,6 +411,7 @@ private fun SetupScreen(
     onChooseOutput: () -> Unit,
     onOverwriteChange: (Boolean) -> Unit,
     onStart: () -> Unit,
+    onOpenSource: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column {
@@ -456,6 +464,9 @@ private fun SetupScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Add TIFF files")
                     }
+                    TextButton(onClick = onOpenSource) {
+                        Text("GPL-3.0 source & licences", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
             Card(
@@ -501,6 +512,7 @@ private fun ProcessingScreen(
     elapsedSeconds: Long,
     onCancel: () -> Unit,
 ) {
+    val determinate = progress.phase != "copying" && progress.total > 0
     Column(
         modifier = Modifier.fillMaxSize().padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -522,7 +534,7 @@ private fun ProcessingScreen(
                     color = Teal,
                     style = MaterialTheme.typography.labelLarge,
                 )
-                if (progress.total > 0) {
+                if (determinate) {
                     LinearProgressIndicator(
                         progress = { (progress.processed.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth(),
@@ -532,8 +544,8 @@ private fun ProcessingScreen(
                     LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
                 }
                 Text(
-                    if (progress.total > 0) "${progress.processed} / ${progress.total} | ${formatDuration(elapsedSeconds)}"
-                    else "Starting... | ${formatDuration(elapsedSeconds)}",
+                    if (determinate) "${progress.processed} / ${progress.total} | ${formatDuration(elapsedSeconds)}"
+                    else "${formatDuration(elapsedSeconds)}",
                     color = Muted,
                     style = MaterialTheme.typography.bodySmall,
                 )

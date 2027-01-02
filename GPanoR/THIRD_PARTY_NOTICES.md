@@ -60,10 +60,22 @@ is distributed under the ImageMagick License. A copy is included at
 
 GitHub Actions, the Rust toolchain, Cargo, and Mesa lavapipe/Vulkan are used
 to build and test the core and CLI. Mesa is a CI test dependency and is not
-part of the GPanoR application. The Android shell and its Android SDK/Gradle
-components are not included in v0 yet; add their notices when the shell is
-built.
+part of the GPanoR application. The Android shell is built with the Android
+SDK/NDK, Gradle, the Android Gradle Plugin and Kotlin; those build tools are
+not part of the Rust core. Its runtime AndroidX, Compose, Material, Kotlin
+standard-library and coroutine dependencies are listed below.
 
+## GPanoR Android shell
+
+- The shell's dark Compose presentation and setup/processing/results flow
+  follow GPano Android (`com.aio.gpano`), which is licensed GPL-3.0-or-later.
+  The launcher icon is new artwork derived from the GPano icon with a stylized
+  R. No GPano Android runtime, rootfs, PRoot, Hugin or ExifTool code or data is
+  packaged.
+- AndroidX Compose, Activity, Lifecycle, DocumentFile and Core; Material 3 and
+  Material Icons Extended; the Kotlin standard library; and
+  `kotlinx-coroutines-android` — Apache-2.0. The Apache-2.0 licence text is in
+  [THIRD_PARTY_LICENSES/Apache-2.0.txt](THIRD_PARTY_LICENSES/Apache-2.0.txt).
 ## Scope
 
 This is an engineering notice list, not legal advice. Keep upstream licence
