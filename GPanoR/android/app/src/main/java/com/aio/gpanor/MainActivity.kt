@@ -499,7 +499,6 @@ private fun ProcessingScreen(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Output previews", color = Color.White, style = MaterialTheme.typography.titleLarge)
         Row(
             modifier = Modifier.fillMaxWidth().weight(1f),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -556,19 +555,13 @@ private fun ProcessingScreen(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                }
-                if (progress.current.isNotBlank()) {
-                    Text(progress.current, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                Text(
-                    "Keep GPanoR open; this foreground batch stops if the app is closed.",
-                    color = Muted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Button(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Cancel batch")
+                    IconButton(onClick = onCancel) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Cancel batch",
+                            tint = Color.White,
+                        )
+                    }
                 }
             }
         }
@@ -657,7 +650,6 @@ private fun FinishedScreen(
                 )
             }
             if (loadedPreviews.isNotEmpty()) {
-                Text("Latest output previews", color = Color.White, style = MaterialTheme.typography.titleMedium)
                 Row(
                     modifier = Modifier.fillMaxWidth().height(210.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
