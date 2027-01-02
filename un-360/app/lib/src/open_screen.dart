@@ -59,54 +59,57 @@ class _OpenScreenState extends State<OpenScreen> {
     final textTheme = Theme.of(context).textTheme;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF0C1715), Color(0xFF060A09)],
+      body: SizedBox.expand(
+        child: DecoratedBox(
+          key: const ValueKey('open-screen-background'),
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF0C1715), Color(0xFF060A09)],
+            ),
           ),
-        ),
-        child: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final wide = constraints.maxWidth >= 900;
-              final horizontal = constraints.maxWidth < 600 ? 20.0 : 40.0;
-              final sourceCard = _buildSourceCard(scheme, textTheme);
-              final actionCard = _buildActionCard(scheme, textTheme);
-              return SingleChildScrollView(
-                padding: EdgeInsets.symmetric(
-                  horizontal: horizontal,
-                  vertical: 28,
-                ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1120),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _buildHeader(textTheme),
-                        const SizedBox(height: 26),
-                        if (wide)
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(flex: 5, child: sourceCard),
-                              const SizedBox(width: 24),
-                              Expanded(flex: 4, child: actionCard),
-                            ],
-                          )
-                        else ...[
-                          sourceCard,
-                          const SizedBox(height: 16),
-                          actionCard,
+          child: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 900;
+                final horizontal = constraints.maxWidth < 600 ? 20.0 : 40.0;
+                final sourceCard = _buildSourceCard(scheme, textTheme);
+                final actionCard = _buildActionCard(scheme, textTheme);
+                return SingleChildScrollView(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: horizontal,
+                    vertical: 28,
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1120),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildHeader(textTheme),
+                          const SizedBox(height: 26),
+                          if (wide)
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(flex: 5, child: sourceCard),
+                                const SizedBox(width: 24),
+                                Expanded(flex: 4, child: actionCard),
+                              ],
+                            )
+                          else ...[
+                            sourceCard,
+                            const SizedBox(height: 16),
+                            actionCard,
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),

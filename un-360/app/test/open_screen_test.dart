@@ -27,4 +27,12 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(Image), findsOneWidget);
   });
+
+  testWidgets('welcome background fills a tablet viewport', (tester) async {
+    await _pumpWelcome(tester, const Size(1280, 800));
+    expect(tester.takeException(), isNull);
+    final background = find.byKey(const ValueKey('open-screen-background'));
+    expect(background, findsOneWidget);
+    expect(tester.getSize(background), const Size(1280, 800));
+  });
 }
