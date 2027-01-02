@@ -368,6 +368,7 @@ object BatchRunner {
                 finished = json.optBoolean("finished"),
                 phase = "processing",
                 fileFraction = json.optDouble("fileFraction", 0.0).toFloat().coerceIn(0f, 1f),
+                fileActive = json.optBoolean("fileActive", false),
             )
         }.getOrNull()
     }

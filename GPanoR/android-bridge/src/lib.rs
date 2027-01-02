@@ -45,6 +45,7 @@ fn progress_json() -> String {
         "cancelled": state.cancelled,
         "current": state.current,
         "fileFraction": state.file_fraction,
+        "fileActive": state.current_index.is_some(),
         "finished": state.finished,
     })
     .to_string()

@@ -20,8 +20,11 @@ run PRoot, Hugin, or ExifTool.
   batches and app restarts.
 - Rendering requests a high-performance GPU adapter via wgpu and falls back to
   CPU if unavailable; the Diagnostics report records the backend and fallback
-  reason. File processing currently runs one file at a time, and CPU-side
-  rendering and GPU tile planning are single-threaded.
+  reason. File processing still runs one file at a time. CPU fallback EWA
+  rendering uses the available CPU cores for independent output rows, and GPU
+  tile planning and source-window packing also use the available cores. TIFF
+  decode, metadata extraction, colour-LUT construction, file hashing and JPEG
+  encoding remain single-threaded.
 - Processing runs in the activity's foreground coroutine. There is no batch
   service, notification or process-death resume; keep GPanoR open while a batch
   runs.
@@ -31,7 +34,9 @@ run PRoot, Hugin, or ExifTool.
 - Two GPano-style output preview panes show the latest rendered JPEGs during
   processing and on the finished screen.
 - Per-file subprogress (decode → render → encode/write) is reported by the Rust
-  core through JNI and shown below the batch progress bar.
+  core through JNI and shown below the batch progress bar. The batch bar
+  includes the active file's fraction, and an animated spinner indicates that
+  the foreground batch is working.
 - Finished JPEGs are opened with the platform image viewer.
 - The finished screen summarizes the rendering backend, core time and any GPU
   fallback. A Diagnostics dialog shows and copies a report with app/native

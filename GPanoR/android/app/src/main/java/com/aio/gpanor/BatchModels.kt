@@ -22,6 +22,7 @@ data class ProgressInfo(
     val finished: Boolean = false,
     val phase: String = "processing",
     val fileFraction: Float = 0f,
+    val fileActive: Boolean = false,
     val previews: List<OutputPreview> = emptyList(),
 )
 

@@ -248,18 +248,7 @@ fn render_gpu_ewa_with_options(
         if tile.source_w == 0 || tile.source_h == 0 {
             continue;
         }
-        let mut window = Vec::with_capacity(tile.source_w as usize * tile.source_h as usize * 2);
-        for y in tile.source_y..tile.source_y + tile.source_h {
-            for x in tile.source_x..tile.source_x + tile.source_w {
-                let index = y as usize * source_width_usize + x as usize;
-                let base = index * 3;
-                let red = u32::from(rgb16[base]);
-                let green = u32::from(rgb16[base + 1]);
-                let blue = u32::from(rgb16[base + 2]);
-                window.push(red | (green << 16));
-                window.push(blue);
-            }
-        }
+        let window = pack_source_window(rgb16, tile, source_width_usize);
         let tile_output_bytes = u64::from(tile.width) * u64::from(tile.height) * 4;
         let params: [[f32; 4]; 6] = [
             [
@@ -395,7 +384,7 @@ fn render_gpu_ewa_with_options(
     })
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TilePlan {
     x: u32,
     y: u32,
@@ -409,6 +398,13 @@ struct TilePlan {
 
 const GPU_TILE_SIZE: u32 = 1024;
 const GPU_TEST_TILE_SIZE: u32 = 32;
+const GPU_PARALLEL_MIN_PIXELS: u64 = 1_000_000;
+
+fn available_cpu_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
+}
 
 fn include_tap_range(
     center_u: f64,
@@ -434,81 +430,210 @@ fn include_tap_range(
     }
 }
 
-fn plan_tiles(profile: &TemplateProfile, tile_size: u32) -> Vec<TilePlan> {
+#[derive(Debug, Clone, Copy)]
+struct TileRect {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+fn tile_rects(profile: &TemplateProfile, tile_size: u32) -> Vec<TileRect> {
     let out_w = profile.cropped_width();
     let out_h = profile.cropped_height();
-    let source_w = i64::from(profile.source.width);
-    let source_h = i64::from(profile.source.height);
     let tile_size = tile_size.max(1);
-    let mut tiles = Vec::new();
+    let mut rects = Vec::new();
     let mut y = 0;
     while y < out_h {
         let height = tile_size.min(out_h - y);
         let mut x = 0;
         while x < out_w {
             let width = tile_size.min(out_w - x);
-            let mut min_x = i64::MAX;
-            let mut max_x = i64::MIN;
-            let mut min_y = i64::MAX;
-            let mut max_y = i64::MIN;
-            for output_y in y..y + height {
-                for output_x in x..x + width {
-                    let gx = f64::from(profile.output.crop_left) + f64::from(output_x) + 0.5;
-                    let gy = f64::from(profile.output.crop_top) + f64::from(output_y) + 0.5;
-                    let Some(center) = canvas_point_to_lens(profile, gx, gy) else {
-                        continue;
-                    };
-                    // The shader falls back to bilinear if the EWA matrix is degenerate.
-                    include_tap_range(
-                        center.u, center.v, 0.5, 0.5, source_w, source_h,
-                        &mut min_x, &mut max_x, &mut min_y, &mut max_y,
-                    );
-                    if let Some(j) = jacobian_at(profile, gx, gy) {
-                        let extent_u =
-                            EWA_LANCZOS_SHARP_SUPPORT * (j[0][0] * j[0][0] + j[0][1] * j[0][1]).sqrt();
-                        let extent_v =
-                            EWA_LANCZOS_SHARP_SUPPORT * (j[1][0] * j[1][0] + j[1][1] * j[1][1]).sqrt();
-                        include_tap_range(
-                            center.u, center.v, extent_u, extent_v, source_w, source_h,
-                            &mut min_x, &mut max_x, &mut min_y, &mut max_y,
-                        );
-                    }
-                }
-            }
-            let (source_x, source_y, source_w, source_h) = if min_x <= max_x && min_y <= max_y {
-                const MARGIN: i64 = 2;
-                let x0 = (min_x - MARGIN).max(0);
-                let x1 = (max_x + MARGIN).min(source_w - 1);
-                let y0 = (min_y - MARGIN).max(0);
-                let y1 = (max_y + MARGIN).min(source_h - 1);
-                if x0 <= x1 && y0 <= y1 {
-                    (
-                        x0 as u32,
-                        y0 as u32,
-                        (x1 - x0 + 1) as u32,
-                        (y1 - y0 + 1) as u32,
-                    )
-                } else {
-                    (0, 0, 0, 0)
-                }
-            } else {
-                (0, 0, 0, 0)
-            };
-            tiles.push(TilePlan {
-                x,
-                y,
-                width,
-                height,
-                source_x,
-                source_y,
-                source_w,
-                source_h,
-            });
+            rects.push(TileRect { x, y, width, height });
             x += width;
         }
         y += height;
     }
-    tiles
+    rects
+}
+
+fn plan_tile(profile: &TemplateProfile, rect: TileRect) -> TilePlan {
+    let source_w = i64::from(profile.source.width);
+    let source_h = i64::from(profile.source.height);
+    let mut min_x = i64::MAX;
+    let mut max_x = i64::MIN;
+    let mut min_y = i64::MAX;
+    let mut max_y = i64::MIN;
+    for output_y in rect.y..rect.y + rect.height {
+        for output_x in rect.x..rect.x + rect.width {
+            let gx = f64::from(profile.output.crop_left) + f64::from(output_x) + 0.5;
+            let gy = f64::from(profile.output.crop_top) + f64::from(output_y) + 0.5;
+            let Some(center) = canvas_point_to_lens(profile, gx, gy) else {
+                continue;
+            };
+            // The shader falls back to bilinear if the EWA matrix is degenerate.
+            include_tap_range(
+                center.u, center.v, 0.5, 0.5, source_w, source_h,
+                &mut min_x, &mut max_x, &mut min_y, &mut max_y,
+            );
+            if let Some(j) = jacobian_at(profile, gx, gy) {
+                let extent_u =
+                    EWA_LANCZOS_SHARP_SUPPORT * (j[0][0] * j[0][0] + j[0][1] * j[0][1]).sqrt();
+                let extent_v =
+                    EWA_LANCZOS_SHARP_SUPPORT * (j[1][0] * j[1][0] + j[1][1] * j[1][1]).sqrt();
+                include_tap_range(
+                    center.u, center.v, extent_u, extent_v, source_w, source_h,
+                    &mut min_x, &mut max_x, &mut min_y, &mut max_y,
+                );
+            }
+        }
+    }
+    let (source_x, source_y, source_w, source_h) = if min_x <= max_x && min_y <= max_y {
+        const MARGIN: i64 = 2;
+        let x0 = (min_x - MARGIN).max(0);
+        let x1 = (max_x + MARGIN).min(source_w - 1);
+        let y0 = (min_y - MARGIN).max(0);
+        let y1 = (max_y + MARGIN).min(source_h - 1);
+        if x0 <= x1 && y0 <= y1 {
+            (
+                x0 as u32,
+                y0 as u32,
+                (x1 - x0 + 1) as u32,
+                (y1 - y0 + 1) as u32,
+            )
+        } else {
+            (0, 0, 0, 0)
+        }
+    } else {
+        (0, 0, 0, 0)
+    };
+    TilePlan {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+        source_x,
+        source_y,
+        source_w,
+        source_h,
+    }
+}
+
+fn plan_tiles(profile: &TemplateProfile, tile_size: u32) -> Vec<TilePlan> {
+    let pixels = u64::from(profile.cropped_width()) * u64::from(profile.cropped_height());
+    let threads = if pixels >= GPU_PARALLEL_MIN_PIXELS {
+        available_cpu_threads()
+    } else {
+        1
+    };
+    plan_tiles_with_threads(profile, tile_size, threads)
+}
+
+fn plan_tiles_with_threads(
+    profile: &TemplateProfile,
+    tile_size: u32,
+    threads: usize,
+) -> Vec<TilePlan> {
+    let rects = tile_rects(profile, tile_size);
+    if rects.is_empty() {
+        return Vec::new();
+    }
+    let threads = threads.max(1).min(rects.len());
+    if threads <= 1 {
+        return rects.iter().map(|rect| plan_tile(profile, *rect)).collect();
+    }
+    let chunk_len = rects.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = rects
+            .chunks(chunk_len)
+            .map(|band| {
+                scope.spawn(move || {
+                    band.iter()
+                        .map(|rect| plan_tile(profile, *rect))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut tiles = Vec::with_capacity(rects.len());
+        for handle in handles {
+            tiles.extend(handle.join().expect("tile planner panicked"));
+        }
+        tiles
+    })
+}
+
+fn pack_source_window(rgb16: &[u16], tile: &TilePlan, source_width: usize) -> Vec<u32> {
+    let pixels = u64::from(tile.source_w) * u64::from(tile.source_h);
+    let threads = if pixels >= GPU_PARALLEL_MIN_PIXELS {
+        available_cpu_threads()
+    } else {
+        1
+    };
+    pack_source_window_with_threads(rgb16, tile, source_width, threads)
+}
+
+fn pack_source_window_with_threads(
+    rgb16: &[u16],
+    tile: &TilePlan,
+    source_width: usize,
+    threads: usize,
+) -> Vec<u32> {
+    let rows = tile.source_h as usize;
+    let row_words = tile.source_w as usize * 2;
+    if rows == 0 || row_words == 0 {
+        return Vec::new();
+    }
+    let mut window = vec![0u32; rows * row_words];
+    let threads = threads.max(1).min(rows);
+    if threads <= 1 {
+        for (offset, row) in window.chunks_mut(row_words).enumerate() {
+            pack_source_row(
+                rgb16,
+                source_width,
+                tile.source_x as usize,
+                tile.source_y as usize + offset,
+                row,
+            );
+        }
+        return window;
+    }
+    let band_rows = rows.div_ceil(threads);
+    let chunk_len = band_rows * row_words;
+    std::thread::scope(|scope| {
+        for (band_index, band) in window.chunks_mut(chunk_len).enumerate() {
+            let start_y = tile.source_y as usize + band_index * band_rows;
+            scope.spawn(move || {
+                for (offset, row) in band.chunks_mut(row_words).enumerate() {
+                    pack_source_row(
+                        rgb16,
+                        source_width,
+                        tile.source_x as usize,
+                        start_y + offset,
+                        row,
+                    );
+                }
+            });
+        }
+    });
+    window
+}
+
+fn pack_source_row(
+    rgb16: &[u16],
+    source_width: usize,
+    source_x: usize,
+    y: usize,
+    row: &mut [u32],
+) {
+    let mut index = (y * source_width + source_x) * 3;
+    for pair in row.chunks_exact_mut(2) {
+        let red = u32::from(rgb16[index]);
+        let green = u32::from(rgb16[index + 1]);
+        let blue = u32::from(rgb16[index + 2]);
+        pair[0] = red | (green << 16);
+        pair[1] = blue;
+        index += 3;
+    }
 }
 
 #[cfg(test)]
@@ -736,6 +861,26 @@ mod tests {
         );
         assert!(max_difference <= 8, "wide-gamut GPU/CPU max difference {max_difference}");
         assert!(mean <= 0.5, "wide-gamut GPU/CPU mean difference {mean}");
+    }
+
+    #[test]
+    fn parallel_tile_plans_match_sequential() {
+        let profile = small_profile();
+        let sequential = plan_tiles_with_threads(&profile, GPU_TEST_TILE_SIZE, 1);
+        let parallel = plan_tiles_with_threads(&profile, GPU_TEST_TILE_SIZE, 4);
+        assert_eq!(sequential.len(), 6);
+        assert_eq!(sequential, parallel);
+    }
+
+    #[test]
+    fn parallel_source_window_packing_matches_sequential() {
+        let profile = small_profile();
+        let source = test_pattern(64, 48);
+        for tile in plan_tiles_with_threads(&profile, GPU_TEST_TILE_SIZE, 1) {
+            let single = pack_source_window_with_threads(&source, &tile, 64, 1);
+            let multi = pack_source_window_with_threads(&source, &tile, 64, 4);
+            assert_eq!(single, multi);
+        }
     }
 
     #[test]

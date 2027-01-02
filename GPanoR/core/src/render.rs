@@ -5,7 +5,9 @@
 //! sampler; the GPU-default backend will reuse the EWA sampling design.
 
 use std::f64::consts::PI;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use crate::colour::{linear_to_srgb8_dithered, LinearImage};
 use crate::error::{CoreError, Result};
@@ -91,12 +93,38 @@ pub fn render_cpu_ewa_with_cancel(
     render_cpu_ewa_with_progress(profile, source, cancel, None)
 }
 
+/// Full-size CPU renders use available cores for independent output rows.
+const CPU_EWA_PARALLEL_MIN_PIXELS: u64 = 1_000_000;
+
+fn available_cpu_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
+}
+
 /// EWA reference render with optional cancellation and 0..1 progress callbacks.
 pub fn render_cpu_ewa_with_progress(
     profile: &TemplateProfile,
     source: &LinearImage,
     cancel: Option<&AtomicBool>,
     progress: Option<&dyn Fn(f32)>,
+) -> Result<Rgb8Image> {
+    let pixels = u64::from(profile.cropped_width()) * u64::from(profile.cropped_height());
+    let threads = if pixels >= CPU_EWA_PARALLEL_MIN_PIXELS {
+        available_cpu_threads()
+    } else {
+        1
+    };
+    render_cpu_ewa_with_progress_threads(profile, source, cancel, progress, threads)
+}
+
+/// Internal entry allowing tests to force a thread count.
+fn render_cpu_ewa_with_progress_threads(
+    profile: &TemplateProfile,
+    source: &LinearImage,
+    cancel: Option<&AtomicBool>,
+    progress: Option<&dyn Fn(f32)>,
+    threads: usize,
 ) -> Result<Rgb8Image> {
     if source.width != profile.source.width || source.height != profile.source.height {
         return Err(CoreError::DimensionMismatch {
@@ -108,35 +136,90 @@ pub fn render_cpu_ewa_with_progress(
     }
     let out_w = profile.cropped_width();
     let out_h = profile.cropped_height();
-    let mut pixels = Vec::with_capacity(out_w as usize * out_h as usize);
-    let progress_stride = (out_h / 100).max(1);
-    for y in 0..out_h {
-        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return Err(CoreError::Cancelled);
+    if out_w == 0 || out_h == 0 {
+        if let Some(callback) = progress {
+            callback(1.0);
         }
-        for x in 0..out_w {
-            let rgb = match final_pixel_to_lens(profile, x, y) {
-                Some(centre) if lens_in_source(profile, &centre) => {
-                    let gx = f64::from(profile.output.crop_left) + f64::from(x) + 0.5;
-                    let gy = f64::from(profile.output.crop_top) + f64::from(y) + 0.5;
-                    let sampled = jacobian_at(profile, gx, gy)
-                        .and_then(|j| sample_ewa(source, centre.u, centre.v, j))
-                        .unwrap_or_else(|| sample_bilinear(source, centre.u, centre.v));
-                    [
-                        linear_to_srgb8_dithered(sampled[0], x, y),
-                        linear_to_srgb8_dithered(sampled[1], x, y),
-                        linear_to_srgb8_dithered(sampled[2], x, y),
-                    ]
+        return Ok(Rgb8Image {
+            width: out_w,
+            height: out_h,
+            pixels: Vec::new(),
+        });
+    }
+    let out_w_usize = out_w as usize;
+    let mut pixels = vec![[0u8; 3]; out_w_usize * out_h as usize];
+    let threads = threads.max(1).min(out_h as usize);
+    if threads <= 1 {
+        let progress_stride = (out_h / 100).max(1);
+        for (y, row) in pixels.chunks_mut(out_w_usize).enumerate() {
+            let y = y as u32;
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(CoreError::Cancelled);
+            }
+            render_cpu_ewa_row(profile, source, y, row);
+            if y % progress_stride == 0 {
+                if let Some(callback) = progress {
+                    callback(((y + 1) as f32 / out_h as f32).clamp(0.0, 1.0));
                 }
-                _ => [0, 0, 0],
-            };
-            pixels.push(rgb);
-        }
-        if y % progress_stride == 0 {
-            if let Some(callback) = progress {
-                callback(((y + 1) as f32 / out_h as f32).clamp(0.0, 1.0));
             }
         }
+        if let Some(callback) = progress {
+            callback(1.0);
+        }
+        return Ok(Rgb8Image {
+            width: out_w,
+            height: out_h,
+            pixels,
+        });
+    }
+
+    let band_rows = (out_h as usize).div_ceil(threads);
+    let chunk_len = out_w_usize * band_rows;
+    let rows_done = AtomicUsize::new(0);
+    let rows_done = &rows_done;
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let mut worker_count = 0usize;
+    std::thread::scope(|scope| {
+        for (band_index, band) in pixels.chunks_mut(chunk_len).enumerate() {
+            let start_y = (band_index * band_rows) as u32;
+            if start_y >= out_h {
+                break;
+            }
+            let done_tx = done_tx.clone();
+            worker_count += 1;
+            scope.spawn(move || {
+                for (offset, row) in band.chunks_mut(out_w_usize).enumerate() {
+                    let y = start_y + offset as u32;
+                    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                        break;
+                    }
+                    render_cpu_ewa_row(profile, source, y, row);
+                    rows_done.fetch_add(1, Ordering::Relaxed);
+                }
+                let _ = done_tx.send(());
+            });
+        }
+        drop(done_tx);
+        let progress_stride = (out_h as usize / 100).max(1);
+        let mut last_reported = 0usize;
+        let mut finished = 0usize;
+        while finished < worker_count {
+            match done_rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(()) => finished += 1,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            let done = rows_done.load(Ordering::Relaxed);
+            if done >= last_reported + progress_stride {
+                if let Some(callback) = progress {
+                    callback((done as f32 / out_h as f32).clamp(0.0, 1.0));
+                }
+                last_reported = done;
+            }
+        }
+    });
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(CoreError::Cancelled);
     }
     if let Some(callback) = progress {
         callback(1.0);
@@ -146,6 +229,28 @@ pub fn render_cpu_ewa_with_progress(
         height: out_h,
         pixels,
     })
+}
+
+fn render_cpu_ewa_row(profile: &TemplateProfile, source: &LinearImage, y: u32, row: &mut [[u8; 3]]) {
+    for (x, pixel) in row.iter_mut().enumerate() {
+        let x = x as u32;
+        let rgb = match final_pixel_to_lens(profile, x, y) {
+            Some(centre) if lens_in_source(profile, &centre) => {
+                let gx = f64::from(profile.output.crop_left) + f64::from(x) + 0.5;
+                let gy = f64::from(profile.output.crop_top) + f64::from(y) + 0.5;
+                let sampled = jacobian_at(profile, gx, gy)
+                    .and_then(|j| sample_ewa(source, centre.u, centre.v, j))
+                    .unwrap_or_else(|| sample_bilinear(source, centre.u, centre.v));
+                [
+                    linear_to_srgb8_dithered(sampled[0], x, y),
+                    linear_to_srgb8_dithered(sampled[1], x, y),
+                    linear_to_srgb8_dithered(sampled[2], x, y),
+                ]
+            }
+            _ => [0, 0, 0],
+        };
+        *pixel = rgb;
+    }
 }
 
 pub(crate) fn jacobian_at(
@@ -380,6 +485,26 @@ mod tests {
             ]
         );
         assert_eq!(out.pixels[0], [0, 0, 0]);
+    }
+
+    #[test]
+    fn parallel_cpu_ewa_matches_single_thread() {
+        let profile = small_profile();
+        let source = constant(64, 48, [0.25, 0.5, 1.0]);
+        let single = render_cpu_ewa_with_progress_threads(&profile, &source, None, None, 1).unwrap();
+        let multi = render_cpu_ewa_with_progress_threads(&profile, &source, None, None, 4).unwrap();
+        assert_eq!(single.pixels, multi.pixels);
+    }
+
+    #[test]
+    fn cancellation_flag_stops_parallel_ewa_render() {
+        let profile = small_profile();
+        let source = constant(64, 48, [0.25, 0.5, 1.0]);
+        let cancel = AtomicBool::new(true);
+        assert!(matches!(
+            render_cpu_ewa_with_progress_threads(&profile, &source, Some(&cancel), None, 4),
+            Err(CoreError::Cancelled)
+        ));
     }
 
     #[test]

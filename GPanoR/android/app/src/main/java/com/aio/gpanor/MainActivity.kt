@@ -49,6 +49,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -488,6 +489,12 @@ private fun ProcessingScreen(
 ) {
     val determinate = progress.phase != "copying" && progress.total > 0
     val fileFraction = progress.fileFraction.coerceIn(0f, 1f)
+    val activeFileFraction = if (progress.phase == "processing" && progress.fileActive) fileFraction else 0f
+    val overallFraction = if (progress.total > 0) {
+        ((progress.processed.toFloat() + activeFileFraction) / progress.total.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -516,21 +523,40 @@ private fun ProcessingScreen(
                     color = Teal,
                     style = MaterialTheme.typography.labelLarge,
                 )
-                if (determinate) {
-                    LinearProgressIndicator(
-                        progress = { (progress.processed.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(30.dp),
                         color = Teal,
+                        strokeWidth = 3.dp,
                     )
-                } else {
-                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (determinate) {
+                            LinearProgressIndicator(
+                                progress = { overallFraction },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Teal,
+                            )
+                        } else {
+                            LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
+                        }
+                        Text(
+                            if (determinate) {
+                                "${progress.processed} / ${progress.total} | ${(overallFraction * 100).roundToInt()}% | ${formatDuration(elapsedSeconds)}"
+                            } else {
+                                formatDuration(elapsedSeconds)
+                            },
+                            color = Muted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
-                Text(
-                    if (determinate) "${progress.processed} / ${progress.total} | ${formatDuration(elapsedSeconds)}"
-                    else "${formatDuration(elapsedSeconds)}",
-                    color = Muted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
                 if (progress.current.isNotBlank()) {
                     Text(progress.current, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
