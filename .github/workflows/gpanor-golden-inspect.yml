@@ -1,0 +1,35 @@
+name: Inspect GPanoR golden Drive files
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install rclone
+        run: |
+          if ! command -v rclone >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y rclone
+          fi
+
+      - name: List candidate golden files
+        env:
+          RCLONE_CONFIG_B64: ${{ secrets.RCLONE_CONFIG_B64 }}
+          GDRIVE_ARTIFACTS_FOLDER_ID: ${{ secrets.GDRIVE_ARTIFACTS_FOLDER_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/rclone"
+          printf '%s' "$RCLONE_CONFIG_B64" | openssl base64 -d -A > "$HOME/.config/rclone/rclone.conf"
+          chmod 600 "$HOME/.config/rclone/rclone.conf"
+          echo '--- top-level directories'
+          rclone lsf 'gdrive:' --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID" --dirs-only
+          echo '--- top-level files'
+          rclone lsf 'gdrive:' --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID" --files-only
+          echo '--- recursive candidates'
+          rclone lsf -R 'gdrive:' --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID" --files-only | grep -Ei 'golden|\.raf$|hugin|lightroom|gpanor' | head -200 || true
