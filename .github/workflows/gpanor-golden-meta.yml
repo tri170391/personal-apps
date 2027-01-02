@@ -1,0 +1,108 @@
+name: Inspect GPanoR golden metadata
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Install rclone and exiftool
+        run: |
+          if ! command -v rclone >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y rclone
+          fi
+          sudo apt-get install -y libimage-exiftool-perl >/dev/null
+
+      - name: Fetch golden trio
+        env:
+          RCLONE_CONFIG_B64: ${{ secrets.RCLONE_CONFIG_B64 }}
+          GDRIVE_ARTIFACTS_FOLDER_ID: ${{ secrets.GDRIVE_ARTIFACTS_FOLDER_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/rclone"
+          printf '%s' "$RCLONE_CONFIG_B64" | openssl base64 -d -A > "$HOME/.config/rclone/rclone.conf"
+          chmod 600 "$HOME/.config/rclone/rclone.conf"
+          rclone copyto 'gdrive:Un-360/GPanoRef.zip' /tmp/GPanoRef.zip --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID" --retries 3
+          mkdir -p /tmp/golden
+          unzip -j -o /tmp/GPanoRef.zip 'DSCF7889.tif' 'DSCF7889.jpg' -d /tmp/golden >/dev/null
+          ls -lh /tmp/golden
+
+      - name: Build metadata report
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/meta
+          for f in /tmp/golden/DSCF7889.tif /tmp/golden/DSCF7889.jpg; do
+            base=$(basename "$f")
+            exiftool -G1 -a -s -j -n "$f" > "/tmp/meta/$base.exiftool.json"
+            exiftool -validate -warning -error -a "$f" > "/tmp/meta/$base.validate.txt" 2>&1 || true
+          done
+          python3 - <<'PY'
+          import json
+          from collections import Counter
+          from pathlib import Path
+          
+          def group_counts(meta):
+              counts = Counter()
+              for key in meta:
+                  if key == 'SourceFile':
+                      continue
+                  group = key.split(':', 1)[0] if ':' in key else '(root)'
+                  counts[group] += 1
+              return counts
+          
+          def clip(value, limit=180):
+              text = str(value).replace('\n', ' ').replace('\r', ' ')
+              return text if len(text) <= limit else text[:limit] + '...'
+          
+          for base in ('DSCF7889.tif', 'DSCF7889.jpg'):
+              path = Path('/tmp/meta') / f'{base}.exiftool.json'
+              meta = json.loads(path.read_text())[0]
+              print()
+              print('=' * 80)
+              print(base)
+              print('=' * 80)
+              print('Group counts:')
+              for group, count in sorted(group_counts(meta).items()):
+                  print(f'  {group}: {count}')
+              for group in sorted(g for g in group_counts(meta) if g == 'XMP' or g.startswith('XMP-')):
+                  tags = [(k, v) for k, v in meta.items() if k.split(':', 1)[0] == group]
+                  print()
+                  print(f'{group} ({len(tags)} tags):')
+                  for key, value in tags:
+                      print(f'  {key} = {clip(value)}')
+              for group in ('MakerNotes', 'IPTC', 'Photoshop', 'ICC_Profile', 'ICC-header', 'JFIF', 'File'):
+                  if group not in group_counts(meta):
+                      continue
+                  tags = [(k, v) for k, v in meta.items() if k.split(':', 1)[0] == group]
+                  print()
+                  print(f'{group} ({len(tags)} tags):')
+                  for key, value in tags[:80]:
+                      print(f'  {key} = {clip(value)}')
+                  if len(tags) > 80:
+                      print(f'  ... {len(tags) - 80} more')
+              comments = [(k, v) for k, v in meta.items() if 'comment' in k.lower()]
+              if comments:
+                  print()
+                  print('Comment-related tags:')
+                  for key, value in comments:
+                      print(f'  {key} = {clip(value)}')
+              validate = Path('/tmp/meta') / f'{base}.validate.txt'
+              print()
+              print('Validate output:')
+              for line in validate.read_text().splitlines()[:80]:
+                  print('  ' + line)
+          PY
+
+      - name: Upload metadata report
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpanor-golden-metadata
+          path: /tmp/meta/
+          if-no-files-found: error
+          retention-days: 14
