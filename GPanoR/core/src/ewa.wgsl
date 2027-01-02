@@ -10,7 +10,7 @@ struct Params {
     b: vec4<f32>,
     // crop top, source center u, source center v, source focal (px)
     c: vec4<f32>,
-    // EWA support, EWA blur (reserved), unused, unused
+    // EWA support, EWA blur, source colour LUT grid (N - 1), unused
     d: vec4<f32>,
     // source window origin x, origin y, width, height
     e: vec4<f32>,
@@ -18,10 +18,11 @@ struct Params {
     f: vec4<f32>,
 }
 
-@group(0) @binding(0) var<storage, read> source_pixels: array<f32>;
+@group(0) @binding(0) var<storage, read> source_pixels: array<u32>;
 @group(0) @binding(1) var<storage, read_write> output_pixels: array<u32>;
 @group(0) @binding(2) var<uniform> params: Params;
 @group(0) @binding(3) var<storage, read> ewa_lut: array<f32>;
+@group(0) @binding(4) var<storage, read> colour_lut: array<f32>;
 
 const EWA_LUT_SIZE: u32 = 4096u;
 
@@ -56,13 +57,52 @@ fn lens_at(gx: f32, gy: f32) -> vec2<f32> {
     );
 }
 
-fn source_at(x: u32, y: u32) -> vec3<f32> {
-    let index = (y * u32(params.e.z) + x) * 3u;
+fn colour_lut_value(r: u32, g: u32, b: u32) -> vec3<f32> {
+    let grid = u32(params.d.z) + 1u;
+    let index = (((b * grid + g) * grid + r) * 3u);
     return vec3<f32>(
-        source_pixels[index],
-        source_pixels[index + 1u],
-        source_pixels[index + 2u]
+        colour_lut[index],
+        colour_lut[index + 1u],
+        colour_lut[index + 2u]
     );
+}
+
+fn linearize_source_rgb(rgb16: vec3<u32>) -> vec3<f32> {
+    let max_grid = params.d.z;
+    let rgb = vec3<f32>(f32(rgb16.x), f32(rgb16.y), f32(rgb16.z));
+    let coord = clamp(rgb / 65535.0, vec3<f32>(0.0), vec3<f32>(1.0)) * max_grid;
+    let base = floor(coord);
+    let fraction = coord - base;
+    let r0 = u32(base.x);
+    let g0 = u32(base.y);
+    let b0 = u32(base.z);
+    let max_index = u32(max_grid);
+    let r1 = min(r0 + 1u, max_index);
+    let g1 = min(g0 + 1u, max_index);
+    let b1 = min(b0 + 1u, max_index);
+    let c000 = colour_lut_value(r0, g0, b0);
+    let c100 = colour_lut_value(r1, g0, b0);
+    let c010 = colour_lut_value(r0, g1, b0);
+    let c110 = colour_lut_value(r1, g1, b0);
+    let c001 = colour_lut_value(r0, g0, b1);
+    let c101 = colour_lut_value(r1, g0, b1);
+    let c011 = colour_lut_value(r0, g1, b1);
+    let c111 = colour_lut_value(r1, g1, b1);
+    let c00 = mix(c000, c100, fraction.x);
+    let c10 = mix(c010, c110, fraction.x);
+    let c01 = mix(c001, c101, fraction.x);
+    let c11 = mix(c011, c111, fraction.x);
+    let c0 = mix(c00, c10, fraction.y);
+    let c1 = mix(c01, c11, fraction.y);
+    return mix(c0, c1, fraction.z);
+}
+
+fn source_at(x: u32, y: u32) -> vec3<f32> {
+    let index = (y * u32(params.e.z) + x) * 2u;
+    let rg = source_pixels[index];
+    let b = source_pixels[index + 1u];
+    let rgb16 = vec3<u32>(rg & 0xffffu, (rg >> 16u) & 0xffffu, b & 0xffffu);
+    return linearize_source_rgb(rgb16);
 }
 
 fn sample_bilinear(center: vec2<f32>) -> vec3<f32> {

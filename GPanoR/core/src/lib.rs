@@ -26,6 +26,7 @@ pub use geometry::{
     canvas_point_to_lens, final_pixel_to_lens, lens_in_source, lens_to_canvas, lens_to_ray,
     CanvasPoint, LensPoint,
 };
+pub use colour::{build_source_colour_lut, SourceColourLut};
 pub use gpu::{render_gpu_ewa, GpuError};
 pub use jpeg::{encode_jpeg_with_metadata, JpegMetadata};
 pub use pipeline::{process_tiff, process_tiff_with_cancel, ProcessOptions, ProcessReport};

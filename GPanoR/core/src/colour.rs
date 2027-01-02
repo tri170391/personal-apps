@@ -7,6 +7,7 @@ use lcms2::{Flags, Intent, PixelFormat, Profile, Transform};
 use crate::error::{CoreError, Result};
 
 const RELATIVE_INTENT: Intent = Intent::RelativeColorimetric;
+const SOURCE_LUT_GRID: usize = 33;
 
 /// Interleaved linear-light sRGB float pixels.
 #[derive(Debug, Clone)]
@@ -14,6 +15,14 @@ pub struct LinearImage {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<[f32; 3]>,
+}
+
+/// A source-encoded RGB -> linear-sRGB 3D lookup table suitable for GPU upload.
+/// The table is ordered B-major, then G, then R, matching the shader's indexing.
+#[derive(Debug, Clone)]
+pub struct SourceColourLut {
+    pub grid: usize,
+    pub values: Vec<[f32; 3]>,
 }
 
 /// Build a deterministic sRGB ICC profile for the JPEG output.
@@ -43,18 +52,7 @@ pub fn linearize_source(
     if rgb16.len() != width as usize * height as usize * 3 {
         return Err(CoreError::Colour("RGB buffer size does not match dimensions".into()));
     }
-    let source = Profile::new_icc(source_icc)
-        .map_err(|e| CoreError::Colour(format!("invalid embedded ICC profile: {e}")))?;
-    let srgb = Profile::new_srgb();
-    let transform: Transform<[u16; 3], [u16; 3]> = Transform::new_flags(
-        &source,
-        PixelFormat::RGB_16,
-        &srgb,
-        PixelFormat::RGB_16,
-        RELATIVE_INTENT,
-        Flags::BLACKPOINT_COMPENSATION,
-    )
-    .map_err(|e| CoreError::Colour(format!("ICC transform failed: {e}")))?;
+    let transform = source_transform(source_icc)?;
 
     let src: Vec<[u16; 3]> = rgb16
         .chunks_exact(3)
@@ -73,6 +71,50 @@ pub fn linearize_source(
         height,
         pixels,
     })
+}
+
+/// Build the GPU-side source-encoded RGB -> linear-sRGB lookup table using the
+/// same ICC transform and black-point compensation as `linearize_source`.
+pub fn build_source_colour_lut(source_icc: &[u8]) -> Result<SourceColourLut> {
+    let transform = source_transform(source_icc)?;
+    let grid = SOURCE_LUT_GRID;
+    let mut rgb16: Vec<[u16; 3]> = Vec::with_capacity(grid * grid * grid);
+    for b in 0..grid {
+        let blue = grid_value(b, grid);
+        for g in 0..grid {
+            let green = grid_value(g, grid);
+            for r in 0..grid {
+                rgb16.push([grid_value(r, grid), green, blue]);
+            }
+        }
+    }
+    let mut srgb16 = vec![[0u16; 3]; rgb16.len()];
+    transform.transform_pixels(&rgb16, &mut srgb16);
+    let srgb = srgb16_lut();
+    let values = srgb16
+        .into_iter()
+        .map(|p| [srgb[p[0] as usize], srgb[p[1] as usize], srgb[p[2] as usize]])
+        .collect();
+    Ok(SourceColourLut { grid, values })
+}
+
+fn grid_value(index: usize, grid: usize) -> u16 {
+    ((index as f64 * 65535.0 / (grid - 1) as f64).round()) as u16
+}
+
+fn source_transform(source_icc: &[u8]) -> Result<Transform<[u16; 3], [u16; 3]>> {
+    let source = Profile::new_icc(source_icc)
+        .map_err(|e| CoreError::Colour(format!("invalid embedded ICC profile: {e}")))?;
+    let srgb = Profile::new_srgb();
+    Transform::new_flags(
+        &source,
+        PixelFormat::RGB_16,
+        &srgb,
+        PixelFormat::RGB_16,
+        RELATIVE_INTENT,
+        Flags::BLACKPOINT_COMPENSATION,
+    )
+    .map_err(|e| CoreError::Colour(format!("ICC transform failed: {e}")))
 }
 
 fn srgb16_lut() -> &'static [f32; 65536] {
@@ -152,6 +194,17 @@ mod tests {
         assert!(image.pixels[0][0] < 1e-4);
         assert!((image.pixels[0][1] - 0.215_86).abs() < 0.01);
         assert!((image.pixels[0][2] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn source_colour_lut_has_expected_grid_shape() {
+        let icc = srgb_icc_profile().unwrap();
+        let lut = build_source_colour_lut(&icc).unwrap();
+        assert_eq!(lut.grid, SOURCE_LUT_GRID);
+        assert_eq!(lut.values.len(), SOURCE_LUT_GRID.pow(3));
+        // B-major, G, R-minor ordering: the last entry is white.
+        assert!((lut.values[0][0]).abs() < 1e-6);
+        assert!((lut.values.last().unwrap()[2] - 1.0).abs() < 1e-4);
     }
 
     #[test]

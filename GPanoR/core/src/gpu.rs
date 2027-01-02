@@ -7,7 +7,7 @@ use std::sync::mpsc;
 
 use wgpu::util::DeviceExt;
 
-use crate::colour::LinearImage;
+use crate::colour::SourceColourLut;
 use crate::geometry::canvas_point_to_lens;
 use crate::profile::TemplateProfile;
 use crate::render::{
@@ -42,31 +42,39 @@ impl std::error::Error for GpuError {}
 /// not used here.
 pub fn render_gpu_ewa(
     profile: &TemplateProfile,
-    source: &LinearImage,
+    rgb16: &[u16],
+    colour_lut: &SourceColourLut,
 ) -> std::result::Result<Rgb8Image, GpuError> {
-    render_gpu_ewa_with_options(profile, source, false, false, GPU_TILE_SIZE)
+    render_gpu_ewa_with_options(profile, rgb16, colour_lut, false, false, GPU_TILE_SIZE)
 }
 
 #[cfg(test)]
 pub(crate) fn render_gpu_ewa_for_test(
     profile: &TemplateProfile,
-    source: &LinearImage,
+    rgb16: &[u16],
+    colour_lut: &SourceColourLut,
 ) -> std::result::Result<Rgb8Image, GpuError> {
-    render_gpu_ewa_with_options(profile, source, true, true, GPU_TEST_TILE_SIZE)
+    render_gpu_ewa_with_options(profile, rgb16, colour_lut, true, true, GPU_TEST_TILE_SIZE)
 }
 
 fn render_gpu_ewa_with_options(
     profile: &TemplateProfile,
-    source: &LinearImage,
+    rgb16: &[u16],
+    colour_lut: &SourceColourLut,
     allow_software: bool,
     force_fallback_adapter: bool,
     tile_size: u32,
 ) -> std::result::Result<Rgb8Image, GpuError> {
-    if source.width != profile.source.width || source.height != profile.source.height {
+    if rgb16.len() != profile.source.width as usize * profile.source.height as usize * 3 {
         return Err(GpuError::Failed(format!(
-            "source dimensions {}x{} do not match profile {}x{}",
-            source.width, source.height, profile.source.width, profile.source.height
+            "source buffer does not match profile {}x{}",
+            profile.source.width, profile.source.height
         )));
+    }
+    if colour_lut.grid < 2 || colour_lut.values.len() != colour_lut.grid.pow(3) {
+        return Err(GpuError::Failed(
+            "source colour lookup table has invalid dimensions".into(),
+        ));
     }
     let out_w = profile.cropped_width();
     let out_h = profile.cropped_height();
@@ -74,7 +82,7 @@ fn render_gpu_ewa_with_options(
     let max_source_bytes = tiles
         .iter()
         .map(|tile| {
-            u64::from(tile.source_w) * u64::from(tile.source_h) * 12
+            u64::from(tile.source_w) * u64::from(tile.source_h) * 8
         })
         .max()
         .unwrap_or(0);
@@ -86,6 +94,7 @@ fn render_gpu_ewa_with_options(
     let max_tile_w = tiles.iter().map(|tile| tile.width).max().unwrap_or(0);
     let max_tile_h = tiles.iter().map(|tile| tile.height).max().unwrap_or(0);
     let lut_bytes = EWA_LUT_SIZE as u64 * 4;
+    let colour_lut_bytes = colour_lut.grid.pow(3) as u64 * 3 * 4;
     let params_bytes = std::mem::size_of::<[[f32; 4]; 6]>() as u64;
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -109,6 +118,8 @@ fn render_gpu_ewa_with_options(
         || max_output_bytes > limits.max_buffer_size
         || max_output_bytes > limits.max_storage_buffer_binding_size
         || lut_bytes > limits.max_buffer_size
+        || colour_lut_bytes > limits.max_buffer_size
+        || colour_lut_bytes > limits.max_storage_buffer_binding_size
         || params_bytes > limits.max_buffer_size
     {
         return Err(GpuError::Unavailable(format!(
@@ -148,6 +159,11 @@ fn render_gpu_ewa_with_options(
         contents: bytemuck::cast_slice(&lut),
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
     });
+    let colour_lut_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("GPanoR source colour LUT"),
+        contents: bytemuck::cast_slice(&colour_lut.values),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    });
 
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("GPanoR EWA compute shader"),
@@ -179,6 +195,7 @@ fn render_gpu_ewa_with_options(
                 count: None,
             },
             storage(3, true),
+            storage(4, true),
         ],
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -203,11 +220,16 @@ fn render_gpu_ewa_with_options(
         if tile.source_w == 0 || tile.source_h == 0 {
             continue;
         }
-        let mut window = Vec::with_capacity(tile.source_w as usize * tile.source_h as usize * 3);
+        let mut window = Vec::with_capacity(tile.source_w as usize * tile.source_h as usize * 2);
         for y in tile.source_y..tile.source_y + tile.source_h {
             for x in tile.source_x..tile.source_x + tile.source_w {
                 let index = y as usize * source_width_usize + x as usize;
-                window.extend_from_slice(&source.pixels[index]);
+                let base = index * 3;
+                let red = u32::from(rgb16[base]);
+                let green = u32::from(rgb16[base + 1]);
+                let blue = u32::from(rgb16[base + 2]);
+                window.push(red | (green << 16));
+                window.push(blue);
             }
         }
         let tile_output_bytes = u64::from(tile.width) * u64::from(tile.height) * 4;
@@ -233,7 +255,7 @@ fn render_gpu_ewa_with_options(
             [
                 EWA_LANCZOS_SHARP_SUPPORT as f32,
                 crate::render::EWA_LANCZOS_SHARP_BLUR as f32,
-                0.0,
+                (colour_lut.grid - 1) as f32,
                 0.0,
             ],
             [
@@ -285,6 +307,10 @@ fn render_gpu_ewa_with_options(
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: lut_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: colour_lut_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -454,6 +480,7 @@ fn plan_tiles(profile: &TemplateProfile, tile_size: u32) -> Vec<TilePlan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::colour::{build_source_colour_lut, linearize_source, srgb_icc_profile};
     use crate::geometry::{final_pixel_to_lens, lens_in_source};
     use crate::profile::{FisheyeProjection, OutputPano, SourceLens};
     use crate::render::render_cpu_ewa;
@@ -485,7 +512,7 @@ mod tests {
         }
     }
 
-    fn test_pattern(width: u32, height: u32) -> LinearImage {
+    fn test_pattern(width: u32, height: u32) -> Vec<u16> {
         let mut pixels = Vec::with_capacity((width * height) as usize);
         for y in 0..height {
             for x in 0..width {
@@ -494,26 +521,38 @@ mod tests {
                 // Smooth, scene-like content. A pixel-periodic pattern would expose
                 // the near-zero EWA weight sums (signed lobes) as numerical noise;
                 // parity is about geometry and filtering for ordinary image content.
-                pixels.push([
+                let linear = [
                     u * u,
                     v,
                     0.5 + 0.25 * (u * std::f32::consts::TAU).sin() * (v * std::f32::consts::TAU).cos(),
-                ]);
+                ];
+                for channel in linear {
+                    pixels.push(linear_to_srgb16(channel));
+                }
             }
         }
-        LinearImage {
-            width,
-            height,
-            pixels,
-        }
+        pixels
+    }
+
+    fn linear_to_srgb16(value: f32) -> u16 {
+        let v = f64::from(value.clamp(0.0, 1.0));
+        let encoded = if v <= 0.003_130_8 {
+            12.92 * v
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        };
+        (encoded * 65535.0 + 0.5).clamp(0.0, 65535.0) as u16
     }
 
     #[test]
     fn gpu_ewa_matches_cpu_reference() {
         let profile = small_profile();
-        let source = test_pattern(64, 48);
-        let cpu = render_cpu_ewa(&profile, &source).unwrap();
-        let gpu = match render_gpu_ewa_for_test(&profile, &source) {
+        let rgb16 = test_pattern(64, 48);
+        let icc = srgb_icc_profile().unwrap();
+        let linear = linearize_source(64, 48, &rgb16, &icc).unwrap();
+        let cpu = render_cpu_ewa(&profile, &linear).unwrap();
+        let colour_lut = build_source_colour_lut(&icc).unwrap();
+        let gpu = match render_gpu_ewa_for_test(&profile, &rgb16, &colour_lut) {
             Ok(gpu) => gpu,
             Err(GpuError::Unavailable(reason)) => {
                 if std::env::var("GPANOR_REQUIRE_GPU").ok().as_deref() == Some("1") {

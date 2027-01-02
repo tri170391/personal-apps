@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::colour::{linearize_source, srgb_icc_profile};
+use crate::colour::{build_source_colour_lut, linearize_source, srgb_icc_profile};
 use crate::error::{CoreError, Result};
 use crate::gpu::{render_gpu_ewa, GPU_BACKEND_NAME};
 use crate::jpeg::{encode_jpeg_with_metadata, JpegMetadata};
@@ -99,34 +99,56 @@ pub fn process_tiff_with_cancel(
     if cancelled() {
         return Err(CoreError::Cancelled);
     }
-    let linear = linearize_source(decoded.width, decoded.height, &decoded.rgb16, &icc)?;
-    if cancelled() {
-        return Err(CoreError::Cancelled);
-    }
     let (rendered, backend, fallback_reason) = match options.backend {
-        RenderBackend::Cpu => (
-            render_cpu_ewa_with_cancel(profile, &linear, cancel)?,
-            "cpu-ewa",
-            None,
-        ),
-        RenderBackend::Gpu => (
-            render_gpu_ewa(profile, &linear).map_err(|error| CoreError::Gpu(error.to_string()))?,
-            GPU_BACKEND_NAME,
-            None,
-        ),
-        RenderBackend::Auto => match render_gpu_ewa(profile, &linear) {
-            Ok(rendered) => {
-                if cancelled() {
-                    return Err(CoreError::Cancelled);
-                }
-                (rendered, GPU_BACKEND_NAME, None)
+        RenderBackend::Cpu => {
+            let linear = linearize_source(decoded.width, decoded.height, &decoded.rgb16, &icc)?;
+            if cancelled() {
+                return Err(CoreError::Cancelled);
             }
-            Err(error) => (
+            (
                 render_cpu_ewa_with_cancel(profile, &linear, cancel)?,
                 "cpu-ewa",
-                Some(error.to_string()),
-            ),
-        },
+                None,
+            )
+        }
+        RenderBackend::Gpu => {
+            let lut = build_source_colour_lut(&icc)?;
+            if cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            (
+                render_gpu_ewa(profile, &decoded.rgb16, &lut)
+                    .map_err(|error| CoreError::Gpu(error.to_string()))?,
+                GPU_BACKEND_NAME,
+                None,
+            )
+        }
+        RenderBackend::Auto => {
+            let lut = build_source_colour_lut(&icc)?;
+            if cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            match render_gpu_ewa(profile, &decoded.rgb16, &lut) {
+                Ok(rendered) => {
+                    if cancelled() {
+                        return Err(CoreError::Cancelled);
+                    }
+                    (rendered, GPU_BACKEND_NAME, None)
+                }
+                Err(error) => {
+                    let linear =
+                        linearize_source(decoded.width, decoded.height, &decoded.rgb16, &icc)?;
+                    if cancelled() {
+                        return Err(CoreError::Cancelled);
+                    }
+                    (
+                        render_cpu_ewa_with_cancel(profile, &linear, cancel)?,
+                        "cpu-ewa",
+                        Some(error.to_string()),
+                    )
+                }
+            }
+        }
     };
     if cancelled() {
         return Err(CoreError::Cancelled);
