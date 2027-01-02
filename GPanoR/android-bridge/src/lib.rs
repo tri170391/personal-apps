@@ -210,6 +210,51 @@ pub extern "system" fn Java_com_aio_gpanor_core_NativeCore_cancel(
 
 #[no_mangle]
 #[allow(non_snake_case)]
+pub extern "system" fn Java_com_aio_gpanor_core_NativeCore_resetProgress(
+    _env: JNIEnv,
+    _this: JObject,
+) {
+    *progress().lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Progress::default();
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "system" fn Java_com_aio_gpanor_core_NativeCore_profileJson(
+    mut env: JNIEnv,
+    _this: JObject,
+) -> jstring {
+    let profile = TemplateProfile::template_v0();
+    let gpano = profile.gpano_fields();
+    let value = json!({
+        "name": profile.name,
+        "sourceWidth": profile.source.width,
+        "sourceHeight": profile.source.height,
+        "sourceHfovDeg": profile.source.hfov_deg,
+        "sourceFocalPx": profile.source_focal_px(),
+        "canvasWidth": profile.output.canvas_width,
+        "canvasHeight": profile.output.canvas_height,
+        "outputWidth": profile.cropped_width(),
+        "outputHeight": profile.cropped_height(),
+        "outputHfovDeg": profile.output.hfov_deg,
+        "gpano": {
+            "ProjectionType": gpano.projection_type,
+            "UsePanoramaViewer": gpano.use_panorama_viewer,
+            "FullPanoWidthPixels": gpano.full_pano_width_pixels,
+            "FullPanoHeightPixels": gpano.full_pano_height_pixels,
+            "CroppedAreaImageWidthPixels": gpano.cropped_area_image_width_pixels,
+            "CroppedAreaImageHeightPixels": gpano.cropped_area_image_height_pixels,
+            "CroppedAreaLeftPixels": gpano.cropped_area_left_pixels,
+            "CroppedAreaTopPixels": gpano.cropped_area_top_pixels,
+        },
+    })
+    .to_string();
+    env.new_string(value)
+        .map(|out| out.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
 pub extern "system" fn Java_com_aio_gpanor_core_NativeCore_version(
     mut env: JNIEnv,
     _this: JObject,
