@@ -1,0 +1,69 @@
+name: Validate GPanoR golden trio
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: GPanoR -> target
+
+      - name: Install rclone and exiftool
+        run: |
+          if ! command -v rclone >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y rclone
+          fi
+          sudo apt-get install -y libimage-exiftool-perl >/dev/null
+
+      - name: Fetch golden trio
+        env:
+          RCLONE_CONFIG_B64: ${{ secrets.RCLONE_CONFIG_B64 }}
+          GDRIVE_ARTIFACTS_FOLDER_ID: ${{ secrets.GDRIVE_ARTIFACTS_FOLDER_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/rclone"
+          printf '%s' "$RCLONE_CONFIG_B64" | openssl base64 -d -A > "$HOME/.config/rclone/rclone.conf"
+          chmod 600 "$HOME/.config/rclone/rclone.conf"
+          rclone copyto 'gdrive:Un-360/GPanoRef.zip' /tmp/GPanoRef.zip --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID" --retries 3
+          mkdir -p /tmp/golden
+          unzip -j -o /tmp/GPanoRef.zip 'DSCF7889.tif' 'DSCF7889.jpg' -d /tmp/golden >/dev/null
+          ls -lh /tmp/golden
+
+      - name: Build release CLI
+        run: cargo build --locked --release --manifest-path GPanoR/Cargo.toml -p gpanor-cli
+
+      - name: Process golden TIFF
+        run: |
+          set -euo pipefail
+          /usr/bin/time -v GPanoR/target/release/gpanor run /tmp/golden/DSCF7889.tif /tmp/golden/DSCF7889-gpanor.jpg --overwrite
+
+      - name: Inspect GPanoR output
+        run: |
+          set -euo pipefail
+          exiftool -s -FileName -FileSize -ImageWidth -ImageHeight -ColorSpace -'ICC_Profile:ProfileDescription' -XMP:all /tmp/golden/DSCF7889-gpanor.jpg | head -120
+          mkdir -p golden-out
+          cp /tmp/golden/DSCF7889-gpanor.jpg golden-out/
+          ls -lh golden-out
+
+      - name: Upload GPanoR golden output
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpanor-golden-output
+          path: golden-out/DSCF7889-gpanor.jpg
+          if-no-files-found: error
+          retention-days: 14
