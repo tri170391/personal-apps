@@ -219,7 +219,17 @@ object BatchRunner {
                     OutputOutcome(inputName, outputName, "failed", "Unknown core status: $status")
                 }
             }
-            outcomes.add(outcome)
+            outcomes.add(
+                outcome.copy(
+                    width = entry.intOrNull("width"),
+                    height = entry.intOrNull("height"),
+                    backend = entry.stringOrNull("backend"),
+                    fallbackReason = entry.stringOrNull("fallback_reason"),
+                    outputBytes = entry.longOrNull("output_bytes"),
+                    durationMs = entry.longOrNull("duration_ms"),
+                    warnings = entry.stringList("warnings"),
+                )
+            )
         }
         val wasCancelled = manifest.optBoolean("cancelled", false)
         return BatchResult(
@@ -229,6 +239,9 @@ object BatchRunner {
             failed = failed,
             cancelled = wasCancelled || outcomes.any { it.status == "cancelled" },
             outcomes = outcomes,
+            manifestSchema = manifest.intOrNull("schema"),
+            manifestProfile = manifest.stringOrNull("profile"),
+            coreDurationMs = manifest.longOrNull("duration_ms"),
         )
     }
 

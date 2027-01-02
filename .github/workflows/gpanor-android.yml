@@ -96,6 +96,10 @@ jobs:
           chmod 600 "$RUNNER_TEMP/release.keystore"
           echo "GPANOR_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
 
+      - name: Run Android unit tests
+        working-directory: GPanoR/android
+        run: gradle testDebugUnitTest --stacktrace
+
       - name: Build signed release APK
         working-directory: GPanoR/android
         env:

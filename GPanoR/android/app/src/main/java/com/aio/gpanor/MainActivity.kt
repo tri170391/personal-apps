@@ -1,12 +1,15 @@
 package com.aio.gpanor
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -21,18 +24,24 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -58,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -126,6 +136,7 @@ private fun RootScreen() {
     var lastResumeAttempt by remember { mutableLongStateOf(0L) }
     var fileMessage by remember { mutableStateOf<String?>(null) }
     var profileLine by remember { mutableStateOf("8256 x 6192 -> 7833 x 6216 | 215 deg HFOV") }
+    val diagnosticsMetadata = remember(profileLine) { loadDiagnosticMetadata(context, profileLine) }
 
     LaunchedEffect(Unit) {
         runCatching {
@@ -167,6 +178,11 @@ private fun RootScreen() {
                 phase = ScreenPhase.FINISHED
                 result = loaded.result
                 error = loaded.error
+                loaded.finishedAtMs?.let { finished ->
+                    if (loaded.startedAtMs > 0L) {
+                        elapsedSeconds = ((finished - loaded.startedAtMs).coerceAtLeast(0L) / 1000L)
+                    }
+                }
             }
         }
     }
@@ -316,6 +332,11 @@ private fun RootScreen() {
                 } else {
                     result = state.result
                     error = state.error
+                    state.finishedAtMs?.let { finished ->
+                        if (state.startedAtMs > 0L) {
+                            elapsedSeconds = ((finished - state.startedAtMs).coerceAtLeast(0L) / 1000L)
+                        }
+                    }
                     phase = ScreenPhase.FINISHED
                     break
                 }
@@ -356,6 +377,16 @@ private fun RootScreen() {
             .onFailure { fileMessage = "No image viewer is available for finished files" }
     }
 
+    val diagnosticsReport = remember(result, error, elapsedSeconds, diagnosticsMetadata) {
+        buildDiagnosticReport(diagnosticsMetadata, elapsedSeconds, error, result)
+    }
+
+    fun copyDiagnostics() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("GPanoR diagnostics", diagnosticsReport))
+        Toast.makeText(context, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+    }
+
     Box(Modifier.fillMaxSize().background(Black)) {
         when (phase) {
             ScreenPhase.SETUP -> SetupScreen(
@@ -380,6 +411,8 @@ private fun RootScreen() {
             ScreenPhase.FINISHED -> FinishedScreen(
                 result = result,
                 error = error,
+                diagnosticsText = diagnosticsReport,
+                onCopyDiagnostics = ::copyDiagnostics,
                 onOpen = ::openOutput,
                 onNewBatch = {
                     runCatching { BatchStore.clearState(context) }
@@ -571,29 +604,39 @@ private fun ProcessingScreen(
 private fun FinishedScreen(
     result: BatchResult?,
     error: String?,
+    diagnosticsText: String,
+    onCopyDiagnostics: () -> Unit,
     onOpen: (Uri) -> Unit,
     onNewBatch: () -> Unit,
 ) {
+    var showDiagnostics by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column {
-            Text(
-                when {
-                    error != null -> "Batch failed"
-                    result?.cancelled == true -> "Batch stopped"
-                    else -> "Batch completed"
-                },
-                color = Color.White,
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            Text(
-                when {
-                    error != null -> "The batch could not be started or completed."
-                    result?.cancelled == true -> "Completed outputs were kept; unfinished files were cancelled."
-                    else -> "Processing run summary"
-                },
-                color = Muted,
-                style = MaterialTheme.typography.bodySmall,
-            )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    when {
+                        error != null -> "Batch failed"
+                        result?.cancelled == true -> "Batch stopped"
+                        else -> "Batch completed"
+                    },
+                    color = Color.White,
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    when {
+                        error != null -> "The batch could not be started or completed."
+                        result?.cancelled == true -> "Completed outputs were kept; unfinished files were cancelled."
+                        else -> "Processing run summary"
+                    },
+                    color = Muted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            OutlinedButton(onClick = { showDiagnostics = true }) {
+                Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Diagnostics")
+            }
         }
         if (error != null) {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -606,6 +649,25 @@ private fun FinishedScreen(
                 SummaryCard("Saved", result.succeeded)
                 SummaryCard("Skipped", result.skipped)
                 SummaryCard("Failed", result.failed)
+            }
+            val engineSummary = buildString {
+                backendSummary(result)?.let { append("Backend: ").append(it) }
+                result.coreDurationMs?.let { duration ->
+                    if (isNotEmpty()) append(" | ")
+                    append("Core: ").append(formatMilliseconds(duration))
+                }
+            }
+            if (engineSummary.isNotBlank()) {
+                Text(engineSummary, color = Teal, style = MaterialTheme.typography.labelLarge)
+            }
+            fallbackSummary(result)?.let { fallback ->
+                Text(
+                    "Fallback: $fallback",
+                    color = Muted,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(result.outcomes) { outcome ->
@@ -644,6 +706,32 @@ private fun FinishedScreen(
         Button(onClick = onNewBatch, modifier = Modifier.fillMaxWidth()) {
             Text("New batch")
         }
+    }
+    if (showDiagnostics) {
+        AlertDialog(
+            onDismissRequest = { showDiagnostics = false },
+            title = { Text("Batch diagnostics") },
+            text = {
+                SelectionContainer {
+                    Text(
+                        text = diagnosticsText,
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState()),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDiagnostics = false }) { Text("Close") }
+            },
+            dismissButton = {
+                TextButton(onClick = onCopyDiagnostics) { Text("Copy report") }
+            },
+            containerColor = PanelRaised,
+        )
     }
 }
 

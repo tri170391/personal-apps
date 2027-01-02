@@ -136,12 +136,24 @@ object BatchStore {
                             put("status", outcome.status)
                             outcome.message?.let { put("message", it) }
                             outcome.uri?.let { put("uri", it.toString()) }
+                            outcome.width?.let { put("width", it) }
+                            outcome.height?.let { put("height", it) }
+                            outcome.backend?.let { put("backend", it) }
+                            outcome.fallbackReason?.let { put("fallbackReason", it) }
+                            outcome.outputBytes?.let { put("outputBytes", it) }
+                            outcome.durationMs?.let { put("durationMs", it) }
+                            if (outcome.warnings.isNotEmpty()) {
+                                put("warnings", JSONArray().apply { outcome.warnings.forEach { put(it) } })
+                            }
                         }
                     )
                 }
             },
         )
         error?.let { put("error", it) }
+        manifestSchema?.let { put("manifestSchema", it) }
+        manifestProfile?.let { put("manifestProfile", it) }
+        coreDurationMs?.let { put("coreDurationMs", it) }
     }
 
     private fun resultFromJson(json: JSONObject): BatchResult {
@@ -156,6 +168,13 @@ object BatchStore {
                     status = item.optString("status"),
                     message = item.optString("message").ifBlank { null },
                     uri = item.optString("uri").ifBlank { null }?.let(Uri::parse),
+                    width = item.intOrNull("width"),
+                    height = item.intOrNull("height"),
+                    backend = item.stringOrNull("backend"),
+                    fallbackReason = item.stringOrNull("fallbackReason"),
+                    outputBytes = item.longOrNull("outputBytes"),
+                    durationMs = item.longOrNull("durationMs"),
+                    warnings = item.stringList("warnings"),
                 )
             )
         }
@@ -167,6 +186,9 @@ object BatchStore {
             cancelled = json.optBoolean("cancelled", false),
             outcomes = outcomes,
             error = json.optString("error").ifBlank { null },
+            manifestSchema = json.intOrNull("manifestSchema"),
+            manifestProfile = json.stringOrNull("manifestProfile"),
+            coreDurationMs = json.longOrNull("coreDurationMs"),
         )
     }
 }

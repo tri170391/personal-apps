@@ -29,6 +29,13 @@ data class OutputOutcome(
     val status: String,
     val message: String? = null,
     val uri: Uri? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val backend: String? = null,
+    val fallbackReason: String? = null,
+    val outputBytes: Long? = null,
+    val durationMs: Long? = null,
+    val warnings: List<String> = emptyList(),
 )
 
 data class BatchResult(
@@ -39,6 +46,9 @@ data class BatchResult(
     val cancelled: Boolean,
     val outcomes: List<OutputOutcome>,
     val error: String? = null,
+    val manifestSchema: Int? = null,
+    val manifestProfile: String? = null,
+    val coreDurationMs: Long? = null,
 )
 
 val ACTIVE_BATCH_PHASES = setOf("preparing", "processing", "copying")
