@@ -11,6 +11,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: GPanoR -> target
+
       - name: Install rclone and exiftool
         run: |
           if ! command -v rclone >/dev/null 2>&1; then
@@ -33,11 +44,23 @@ jobs:
           unzip -j -o /tmp/GPanoRef.zip 'DSCF7889.tif' 'DSCF7889.jpg' -d /tmp/golden >/dev/null
           ls -lh /tmp/golden
 
+      - name: Build release CLI
+        run: cargo build --locked --release --manifest-path GPanoR/Cargo.toml -p gpanor-cli
+
+      - name: Process golden TIFF
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/golden/produced
+          GPanoR/target/release/gpanor batch /tmp/golden/produced /tmp/golden/DSCF7889.tif --manifest /tmp/golden/produced/manifest.json --overwrite
+          cp /tmp/golden/produced/DSCF7889.jpg /tmp/golden/DSCF7889-gpanor.jpg
+          ls -lh /tmp/golden/produced /tmp/golden/DSCF7889-gpanor.jpg
+          cat /tmp/golden/produced/manifest.json
+
       - name: Build metadata report
         run: |
           set -euo pipefail
           mkdir -p /tmp/meta
-          for f in /tmp/golden/DSCF7889.tif /tmp/golden/DSCF7889.jpg; do
+          for f in /tmp/golden/DSCF7889.tif /tmp/golden/DSCF7889.jpg /tmp/golden/DSCF7889-gpanor.jpg; do
             base=$(basename "$f")
             exiftool -G1 -a -s -j -n "$f" > "/tmp/meta/$base.exiftool.json"
             exiftool -validate -warning -error -a "$f" > "/tmp/meta/$base.validate.txt" 2>&1 || true
@@ -60,7 +83,7 @@ jobs:
               text = str(value).replace('\n', ' ').replace('\r', ' ')
               return text if len(text) <= limit else text[:limit] + '...'
           
-          for base in ('DSCF7889.tif', 'DSCF7889.jpg'):
+          for base in ('DSCF7889.tif', 'DSCF7889.jpg', 'DSCF7889-gpanor.jpg'):
               path = Path('/tmp/meta') / f'{base}.exiftool.json'
               meta = json.loads(path.read_text())[0]
               print()
