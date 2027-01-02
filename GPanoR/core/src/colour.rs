@@ -7,7 +7,7 @@ use lcms2::{Flags, Intent, PixelFormat, Profile, Transform};
 use crate::error::{CoreError, Result};
 
 const RELATIVE_INTENT: Intent = Intent::RelativeColorimetric;
-const SOURCE_LUT_GRID: usize = 33;
+const SOURCE_LUT_GRID: usize = 65;
 
 /// Interleaved linear-light sRGB float pixels.
 #[derive(Debug, Clone)]
