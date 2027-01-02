@@ -10,11 +10,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'export_dialog.dart';
+import 'gallery_saver.dart';
 import 'minimap.dart';
 import 'rust/api/editor.dart';
 import 'rust/api/source.dart';
 import 'temp_cleanup.dart';
 
+
+enum _ExportDestination { files, gallery }
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen({
@@ -1349,7 +1352,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _apply(editorReset(sessionId: widget.sessionId));
   }
 
-  Future<void> _export() async {
+  Future<void> _export(_ExportDestination destination) async {
     if (_exporting || !_state.canExport) return;
     setState(() {
       _exporting = true;
@@ -1402,6 +1405,25 @@ class _EditorScreenState extends State<EditorScreen> {
       final fileName = status.suggestedName.isNotEmpty
           ? status.suggestedName
           : 'un-360.jpg';
+      if (destination == _ExportDestination.gallery) {
+        try {
+          await GallerySaver.saveImage(path: outputPath, name: fileName);
+        } on PlatformException catch (error) {
+          if (mounted) {
+            _showMessage(error.message ?? 'Could not save to gallery.');
+          }
+          return;
+        } catch (error) {
+          if (mounted) {
+            _showMessage('Could not save to gallery: $error');
+          }
+          return;
+        }
+        if (mounted) {
+          _showMessage('Saved to gallery${_exportBackendSuffix(status)}.');
+        }
+        return;
+      }
       final saved = await _saveExport(outputPath, fileName);
       if (!mounted) return;
       if (saved) {
@@ -1450,236 +1472,278 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Future<void> _openExportSheet() async {
     if (_exporting || !_state.canExport) return;
-    final shouldExport = await showModalBottomSheet<bool>(
+    final destination = await showModalBottomSheet<_ExportDestination>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (sheetContext) {
-        final scheme = Theme.of(sheetContext).colorScheme;
-        final textTheme = Theme.of(sheetContext).textTheme;
-        final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
-        final needsPrefilterCpu = _previewDiagnostics?.needsPrefilter ?? false;
-        final suggestedName = editorSuggestedFilename(
-          sessionId: widget.sessionId,
-        );
-        final sourcePixels =
-            widget.summary.sourceW * widget.summary.sourceH;
-        final outputPixels = _state.outputW * _state.outputH;
-        final sourceBytes = sourcePixels * 3;
-        final outputBytes = outputPixels * 3;
-        const maxTileCacheBytes = (64 + 32) * 1024 * 1024;
-        const maxBandBytes = 16 * 1024 * 1024;
-        const maxPixels = 100000000;
-        const nearLimitPixels = 80000000;
-        final workingBytes = maxTileCacheBytes + maxBandBytes;
-        final sourceOver = sourcePixels > maxPixels;
-        final outputOver = outputPixels > maxPixels;
-        final nearLimit = !sourceOver &&
-            !outputOver &&
-            (sourcePixels >= nearLimitPixels ||
-                outputPixels >= nearLimitPixels);
-        final overLimit = sourceOver || outputOver;
-        final String? resourceWarning = sourceOver
-            ? 'The source exceeds the 100 MP sanity limit and will be rejected.'
-            : outputOver
-                ? 'The output exceeds the 100 MP sanity limit; adjust the view before exporting.'
-                : nearLimit
-                    ? 'This export is near the fixed 100 MP sanity limit; it may need substantial time and resources.'
-                    : null;
-        final canStartExport = _state.canExport && !overLimit;
-        return SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 720),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Export flat JPEG',
-                      style: textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    if (needsPrefilterCpu) ...[
-                      const SizedBox(height: 14),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? const Color(0xFF3B2F00)
-                              : const Color(0xFFFFF8E1),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isDark
-                                ? const Color(0xFF806000)
-                                : const Color(0xFFFFCA28),
-                          ),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(
-                              Icons.warning_amber_rounded,
-                              size: 20,
-                              color: isDark
-                                  ? const Color(0xFFFFCA28)
-                                  : const Color(0xFFB26A00),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'This view needs prefiltering because it includes high-latitude/polar areas, which the GPU export path does not support yet. Export will run on the CPU and may take longer.',
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: isDark
-                                      ? const Color(0xFFFFE082)
-                                      : const Color(0xFF5D4200),
-                                  height: 1.35,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                    _infoRow(scheme, textTheme, 'Aspect', _state.aspect),
-                    _infoRow(scheme, textTheme, 'Projection', _projectionName),
-                    _infoRow(
-                      scheme,
-                      textTheme,
-                      'Output',
-                      '${_state.outputW} × ${_state.outputH} px',
-                    ),
-                    if (_state.focal35Mm > 0)
-                      _infoRow(
-                        scheme,
-                        textTheme,
-                        'Focal length',
-                        '${_formatFocal(_state.focal35Mm)} mm · 35 mm equivalent',
-                      ),
-                    _infoRow(
-                      scheme,
-                      textTheme,
-                      'Field of view',
-                      '${_state.hfovDeg.toStringAsFixed(1)}° × ${_state.vfovDeg.toStringAsFixed(1)}°',
-                    ),
-                    _infoRow(scheme, textTheme, 'Colour', 'sRGB JPEG · embedded ICC'),
-                    _infoRow(scheme, textTheme, 'Quality', '95 · 4:4:4'),
-                    _infoRow(
-                      scheme,
-                      textTheme,
-                      'Filename',
-                      suggestedName.isEmpty ? 'un-360.jpg' : suggestedName,
-                    ),
-                    const SizedBox(height: 14),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: scheme.outlineVariant.withValues(alpha: 0.35),
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Resource estimate',
-                            style: textTheme.labelLarge?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          _infoRow(
-                            scheme,
-                            textTheme,
-                            'Output raw volume',
-                            '${_formatMegapixels(outputPixels)} MP · ${_formatMegabytes(outputBytes)}',
-                          ),
-                          _infoRow(
-                            scheme,
-                            textTheme,
-                            'Source raw volume',
-                            '${_formatMegapixels(sourcePixels)} MP · ${_formatMegabytes(sourceBytes)}',
-                          ),
-                          _infoRow(
-                            scheme,
-                            textTheme,
-                            'Working memory',
-                            'up to ~${_formatMegabytes(workingBytes)}',
-                          ),
-                          _infoRow(
-                            scheme,
-                            textTheme,
-                            'Source scratch',
-                            'up to ~${_formatMegabytes(sourceBytes)} on disk',
-                          ),
-                          _infoRow(
-                            scheme,
-                            textTheme,
-                            'Output scratch',
-                            '~${_formatMegabytes(outputBytes)} on disk',
-                          ),
-                          if (resourceWarning != null) ...[
-                            const SizedBox(height: 8),
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: overLimit
-                                    ? scheme.errorContainer
-                                    : scheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                resourceWarning,
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: overLimit
-                                      ? scheme.onErrorContainer
-                                      : scheme.onSurface,
-                                  height: 1.35,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    Row(
+        var selectedDestination = _ExportDestination.files;
+        return StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            final scheme = Theme.of(sheetContext).colorScheme;
+            final textTheme = Theme.of(sheetContext).textTheme;
+            final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
+            final needsPrefilterCpu = _previewDiagnostics?.needsPrefilter ?? false;
+            final suggestedName = editorSuggestedFilename(
+              sessionId: widget.sessionId,
+            );
+            final sourcePixels =
+                widget.summary.sourceW * widget.summary.sourceH;
+            final outputPixels = _state.outputW * _state.outputH;
+            final sourceBytes = sourcePixels * 3;
+            final outputBytes = outputPixels * 3;
+            const maxTileCacheBytes = (64 + 32) * 1024 * 1024;
+            const maxBandBytes = 16 * 1024 * 1024;
+            const maxPixels = 100000000;
+            const nearLimitPixels = 80000000;
+            final workingBytes = maxTileCacheBytes + maxBandBytes;
+            final sourceOver = sourcePixels > maxPixels;
+            final outputOver = outputPixels > maxPixels;
+            final nearLimit = !sourceOver &&
+                !outputOver &&
+                (sourcePixels >= nearLimitPixels ||
+                    outputPixels >= nearLimitPixels);
+            final overLimit = sourceOver || outputOver;
+            final String? resourceWarning = sourceOver
+                ? 'The source exceeds the 100 MP sanity limit and will be rejected.'
+                : outputOver
+                    ? 'The output exceeds the 100 MP sanity limit; adjust the view before exporting.'
+                    : nearLimit
+                        ? 'This export is near the fixed 100 MP sanity limit; it may need substantial time and resources.'
+                        : null;
+            final canStartExport = _state.canExport && !overLimit;
+            return SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 720),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () => Navigator.of(sheetContext).pop(false),
-                            child: const Text('Cancel'),
+                        Text(
+                          'Export flat JPEG',
+                          style: textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: FilledButton(
-                            onPressed: canStartExport
-                                ? () => Navigator.of(sheetContext).pop(true)
-                                : null,
-                            child: const Text('Export'),
+                        if (needsPrefilterCpu) ...[
+                          const SizedBox(height: 14),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? const Color(0xFF3B2F00)
+                                  : const Color(0xFFFFF8E1),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isDark
+                                    ? const Color(0xFF806000)
+                                    : const Color(0xFFFFCA28),
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.warning_amber_rounded,
+                                  size: 20,
+                                  color: isDark
+                                      ? const Color(0xFFFFCA28)
+                                      : const Color(0xFFB26A00),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'This view needs prefiltering because it includes high-latitude/polar areas, which the GPU export path does not support yet. Export will run on the CPU and may take longer.',
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: isDark
+                                          ? const Color(0xFFFFE082)
+                                          : const Color(0xFF5D4200),
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
+                        ],
+                        const SizedBox(height: 16),
+                        _infoRow(scheme, textTheme, 'Aspect', _state.aspect),
+                        _infoRow(scheme, textTheme, 'Projection', _projectionName),
+                        _infoRow(
+                          scheme,
+                          textTheme,
+                          'Output',
+                          '${_state.outputW} × ${_state.outputH} px',
+                        ),
+                        if (_state.focal35Mm > 0)
+                          _infoRow(
+                            scheme,
+                            textTheme,
+                            'Focal length',
+                            '${_formatFocal(_state.focal35Mm)} mm · 35 mm equivalent',
+                          ),
+                        _infoRow(
+                          scheme,
+                          textTheme,
+                          'Field of view',
+                          '${_state.hfovDeg.toStringAsFixed(1)}° × ${_state.vfovDeg.toStringAsFixed(1)}°',
+                        ),
+                        _infoRow(scheme, textTheme, 'Colour', 'sRGB JPEG · embedded ICC'),
+                        _infoRow(scheme, textTheme, 'Quality', '95 · 4:4:4'),
+                        _infoRow(
+                          scheme,
+                          textTheme,
+                          'Filename',
+                          suggestedName.isEmpty ? 'un-360.jpg' : suggestedName,
+                        ),
+                        const SizedBox(height: 14),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: scheme.outlineVariant.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Resource estimate',
+                                style: textTheme.labelLarge?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              _infoRow(
+                                scheme,
+                                textTheme,
+                                'Output raw volume',
+                                '${_formatMegapixels(outputPixels)} MP · ${_formatMegabytes(outputBytes)}',
+                              ),
+                              _infoRow(
+                                scheme,
+                                textTheme,
+                                'Source raw volume',
+                                '${_formatMegapixels(sourcePixels)} MP · ${_formatMegabytes(sourceBytes)}',
+                              ),
+                              _infoRow(
+                                scheme,
+                                textTheme,
+                                'Working memory',
+                                'up to ~${_formatMegabytes(workingBytes)}',
+                              ),
+                              _infoRow(
+                                scheme,
+                                textTheme,
+                                'Source scratch',
+                                'up to ~${_formatMegabytes(sourceBytes)} on disk',
+                              ),
+                              _infoRow(
+                                scheme,
+                                textTheme,
+                                'Output scratch',
+                                '~${_formatMegabytes(outputBytes)} on disk',
+                              ),
+                              if (resourceWarning != null) ...[
+                                const SizedBox(height: 8),
+                                Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: overLimit
+                                        ? scheme.errorContainer
+                                        : scheme.surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    resourceWarning,
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: overLimit
+                                          ? scheme.onErrorContainer
+                                          : scheme.onSurface,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          'Save to',
+                          style: textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: SegmentedButton<_ExportDestination>(
+                            segments: const [
+                              ButtonSegment(
+                                value: _ExportDestination.files,
+                                label: Text('Files'),
+                                icon: Icon(Icons.folder_outlined),
+                              ),
+                              ButtonSegment(
+                                value: _ExportDestination.gallery,
+                                label: Text('Gallery'),
+                                icon: Icon(Icons.photo_library_outlined),
+                              ),
+                            ],
+                            selected: {selectedDestination},
+                            showSelectedIcon: false,
+                            expandedInsets: EdgeInsets.zero,
+                            onSelectionChanged: (selection) {
+                              setSheetState(() {
+                                selectedDestination = selection.first;
+                              });
+                            },
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: () => Navigator.of(sheetContext).pop(),
+                                child: const Text('Cancel'),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: FilledButton(
+                                onPressed: canStartExport
+                                    ? () => Navigator.of(sheetContext).pop(selectedDestination)
+                                    : null,
+                                child: Text(
+                                  selectedDestination == _ExportDestination.gallery
+                                      ? 'Export to Gallery'
+                                      : 'Export to Files',
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
-    if (shouldExport != true || !mounted) return;
-    await _export();
+    if (destination == null || !mounted) return;
+    await _export(destination);
   }
 
   Future<bool> _saveExport(String path, String fileName) async {

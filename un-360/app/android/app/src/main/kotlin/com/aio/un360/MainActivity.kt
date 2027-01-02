@@ -1,15 +1,18 @@
 package com.aio.un360
 
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.IOException
 
 class MainActivity : FlutterActivity() {
     private var pendingGalleryResult: MethodChannel.Result? = null
@@ -20,6 +23,37 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             "com.aio.un360/gallery",
         ).setMethodCallHandler { call, result ->
+            if (call.method == "saveImage") {
+                val path = call.argument<String>("path")
+                val name = call.argument<String>("name")
+                if (path.isNullOrBlank()) {
+                    result.error("gallery_invalid_path", "No image path was provided.", null)
+                    return@setMethodCallHandler
+                }
+                Thread {
+                    try {
+                        saveGalleryImage(path, name)
+                        runOnUiThread { result.success(true) }
+                    } catch (error: SecurityException) {
+                        runOnUiThread {
+                            result.error(
+                                "gallery_permission_denied",
+                                "Allow photo access to save images to the gallery.",
+                                null,
+                            )
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            result.error(
+                                "gallery_save_failed",
+                                error.message ?: "Could not save the image to the gallery.",
+                                null,
+                            )
+                        }
+                    }
+                }.start()
+                return@setMethodCallHandler
+            }
             if (call.method != "pickImage") {
                 result.notImplemented()
                 return@setMethodCallHandler
@@ -151,6 +185,50 @@ class MainActivity : FlutterActivity() {
                 else -> "gallery.jpg"
             }
         } ?: "gallery.jpg"
+    }
+
+    private fun saveGalleryImage(path: String, name: String?) {
+        val source = File(path)
+        if (!source.isFile) {
+            throw IOException("The exported image file is unavailable.")
+        }
+        val rawName = (name ?: "")
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .trim()
+            .let { if (it.isEmpty() || it == "." || it == "..") "un-360.jpg" else it }
+        val displayName = if (rawName.endsWith(".jpg", ignoreCase = true) ||
+            rawName.endsWith(".jpeg", ignoreCase = true)
+        ) {
+            rawName
+        } else {
+            "$rawName.jpg"
+        }
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(
+                MediaStore.Images.Media.RELATIVE_PATH,
+                Environment.DIRECTORY_PICTURES + File.separator + "Un-360",
+            )
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val destination = contentResolver.insert(collection, values)
+            ?: throw IOException("The gallery could not create a new image entry.")
+        try {
+            val output = contentResolver.openOutputStream(destination)
+                ?: throw IOException("The gallery image could not be opened for writing.")
+            output.use { stream ->
+                source.inputStream().use { input -> input.copyTo(stream) }
+            }
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            contentResolver.update(destination, values, null, null)
+        } catch (error: Exception) {
+            runCatching { contentResolver.delete(destination, null, null) }
+            throw error
+        }
     }
 
     companion object {

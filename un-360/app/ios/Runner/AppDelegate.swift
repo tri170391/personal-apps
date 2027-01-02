@@ -1,4 +1,5 @@
 import Flutter
+import Photos
 import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
@@ -23,11 +24,20 @@ import UniformTypeIdentifiers
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     channel.setMethodCallHandler { [weak self] call, result in
-      guard call.method == "pickImage" else {
+      switch call.method {
+      case "pickImage":
+        self?.pickGalleryImage(result: result)
+      case "saveImage":
+        guard let arguments = call.arguments as? [String: Any],
+          let path = arguments["path"] as? String, !path.isEmpty
+        else {
+          result(FlutterError(code: "gallery_invalid_path", message: "No image path was provided.", details: nil))
+          return
+        }
+        self?.saveGalleryImage(path: path, result: result)
+      default:
         result(FlutterMethodNotImplemented)
-        return
       }
-      self?.pickGalleryImage(result: result)
     }
     galleryChannel = channel
   }
@@ -64,6 +74,45 @@ import UniformTypeIdentifiers
       top = presented
     }
     return top
+  }
+
+  private func saveGalleryImage(path: String, result: @escaping FlutterResult) {
+    guard FileManager.default.fileExists(atPath: path) else {
+      result(FlutterError(
+        code: "gallery_save_failed",
+        message: "The exported image file is unavailable.",
+        details: nil
+      ))
+      return
+    }
+    let url = URL(fileURLWithPath: path)
+    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+      DispatchQueue.main.async {
+        guard status == .authorized || status == .limited else {
+          result(FlutterError(
+            code: "gallery_permission_denied",
+            message: "Allow photo access in Settings to save images to the gallery.",
+            details: nil
+          ))
+          return
+        }
+        PHPhotoLibrary.shared().performChanges({
+          _ = PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: url)
+        }, completionHandler: { success, error in
+          DispatchQueue.main.async {
+            if success {
+              result(true)
+            } else {
+              result(FlutterError(
+                code: "gallery_save_failed",
+                message: error?.localizedDescription ?? "Could not save the image to the gallery.",
+                details: nil
+              ))
+            }
+          }
+        })
+      }
+    }
   }
 
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
