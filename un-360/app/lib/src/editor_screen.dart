@@ -1080,24 +1080,33 @@ class _EditorScreenState extends State<EditorScreen> {
       children: [
         _panelLabel(scheme, textTheme, 'YAW & PITCH'),
         const SizedBox(height: 6),
-        _buildAngleControl(
-          scheme,
-          textTheme,
-          label: 'Yaw',
-          value: _state.yawDeg,
-          minimum: -180,
-          maximum: 180,
-          onChanged: _setYaw,
-        ),
-        const SizedBox(height: 8),
-        _buildAngleControl(
-          scheme,
-          textTheme,
-          label: 'Pitch',
-          value: _state.pitchDeg,
-          minimum: -90,
-          maximum: 90,
-          onChanged: _setPitch,
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: _buildAngleControl(
+                scheme,
+                textTheme,
+                label: 'Yaw',
+                value: _state.yawDeg,
+                minimum: -180,
+                maximum: 180,
+                onChanged: _setYaw,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildAngleControl(
+                scheme,
+                textTheme,
+                label: 'Pitch',
+                value: _state.pitchDeg,
+                minimum: -90,
+                maximum: 90,
+                onChanged: _setPitch,
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -1115,37 +1124,37 @@ class _EditorScreenState extends State<EditorScreen> {
     final clamped = value.isFinite
         ? value.clamp(minimum, maximum).toDouble()
         : 0.0;
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
+        Row(
+          children: [
+            Text(
+              label,
+              style: textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
               ),
-              const SizedBox(height: 2),
-              Text(
-                _signedDegrees(clamped),
-                style: textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+            ),
+            const Spacer(),
+            Text(
+              _signedDegrees(clamped),
+              style: textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
-        const SizedBox(width: 12),
-        RelativeKnob(
-          value: clamped,
-          minimum: minimum,
-          maximum: maximum,
-          onChanged: onChanged,
-          size: 48,
-          semanticLabel: label,
-          semanticValue: _signedDegrees(clamped),
+        const SizedBox(height: 4),
+        Center(
+          child: RelativeKnob(
+            value: clamped,
+            minimum: minimum,
+            maximum: maximum,
+            onChanged: onChanged,
+            size: 48,
+            semanticLabel: label,
+            semanticValue: _signedDegrees(clamped),
+          ),
         ),
       ],
     );
