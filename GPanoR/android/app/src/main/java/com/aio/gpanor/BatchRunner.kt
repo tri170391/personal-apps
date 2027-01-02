@@ -336,6 +336,11 @@ object BatchRunner {
             val link = Paths.get("/proc/self/fd/${descriptor.fd}")
             runCatching { Files.deleteIfExists(target.toPath()) }
             Files.createSymbolicLink(target.toPath(), link)
+            if (!target.isFile || target.length() != size) {
+                runCatching { Files.deleteIfExists(target.toPath()) }
+                descriptor.close()
+                return false
+            }
             directInputs.add(DirectInput(target, descriptor))
             return true
         } catch (error: Exception) {

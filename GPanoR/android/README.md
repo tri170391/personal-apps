@@ -9,25 +9,33 @@ run PRoot, Hugin, or ExifTool.
 
 - Pick one or more TIFFs with the Android document picker, choose an output
   folder, and run the fixed v0 camera/lens profile.
-- Copy TIFFs and finished JPEGs through app-private staging, so there are no
-  broad storage permissions and no silent overwrites.
-- A foreground `dataSync` service runs the batch and posts progress with a
-  Cancel action. Leaving the app does not stop the batch.
-- The active plan and per-file progress are persisted. If the process is
-  recreated, the activity resumes the service and the core skips already
-  completed outputs; the last finished batch is shown again on return.
+- Seekable local SAF inputs are opened through their file descriptor and linked
+  by basename into the app cache, so the large source TIFF is not copied.
+  Cloud/non-seekable providers fall back to an app-private staging copy.
+  The temporary input/output work directory is removed when the batch ends.
+  Finished JPEGs are copied through app-private staging, so there are no broad
+  storage permissions and no silent overwrites.
+- Processing runs in the activity's foreground coroutine. There is no batch
+  service, notification or process-death resume; keep GPanoR open while a batch
+  runs.
+- The app uses edge-to-edge windows and applies safe-drawing insets to the root
+  UI, so headers and the finished screen stay clear of the status/navigation
+  bars.
+- Two GPano-style output preview panes show the latest rendered JPEGs during
+  processing and on the finished screen.
+- Per-file subprogress (decode → render → encode/write) is reported by the Rust
+  core through JNI and shown below the batch progress bar.
 - Finished JPEGs are opened with the platform image viewer.
 - The finished screen summarizes the rendering backend, core time and any GPU
   fallback. A Diagnostics dialog shows and copies a report with app/native
   versions, device/Android info, per-file backend, fallback reason, timing,
-  dimensions, size, warnings and errors. The diagnostics fields are persisted
-  with the batch state, so the report survives activity/process recreation.
+  dimensions, size, warnings and errors for the current foreground run.
 
 ## Build
 
 The GitHub Actions workflow `.github/workflows/gpanor-android.yml` builds the
 arm64-v8a Rust bridge with `cargo-ndk`, runs `gradle testDebugUnitTest` for the
-diagnostics helpers, builds the release APK with the AGP 8.7.3 / Kotlin 2.0.21
+JVM diagnostics helpers, builds the release APK with the AGP 8.7.3 / Kotlin 2.0.21
 toolchain, signs it with the shared `personal-apps-android` keystore, and
 verifies the APK package name, signature, and native library.
 
@@ -37,13 +45,10 @@ APK is produced in CI. `GPANOR_KEYSTORE_FILE`, `GPANOR_KEYSTORE_PASSWORD`,
 
 ## Layout
 
-- `app/src/main/java/com/aio/gpanor/MainActivity.kt` — Compose screens
-- `app/src/main/java/com/aio/gpanor/BatchService.kt` — foreground execution,
-  notifications and persisted state transitions
-- `app/src/main/java/com/aio/gpanor/BatchRunner.kt` — SAF staging, native batch,
-  and publishing into the selected tree
-- `app/src/main/java/com/aio/gpanor/BatchStore.kt` — atomic plan/state JSON,
-  including diagnostics fields
+- `app/src/main/java/com/aio/gpanor/MainActivity.kt` — Compose screens, preview
+  panes and the foreground batch coroutine
+- `app/src/main/java/com/aio/gpanor/BatchRunner.kt` — direct seekable SAF input,
+  staging fallback, native batch, preview discovery and output publishing
 - `app/src/main/java/com/aio/gpanor/Diagnostics.kt` — metadata/report formatting
 - `app/src/main/java/com/aio/gpanor/JsonExt.kt` — null-safe manifest readers
 - `app/src/main/java/com/aio/gpanor/core/NativeCore.kt` — JNI declarations

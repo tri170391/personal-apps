@@ -13,6 +13,7 @@ import android.os.Looper
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -76,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.documentfile.provider.DocumentFile
 import com.aio.gpanor.core.NativeCore
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +105,10 @@ private enum class ScreenPhase { SETUP, PROCESSING, FINISHED }
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        bars.isAppearanceLightStatusBars = false
+        bars.isAppearanceLightNavigationBars = false
         setContent { GpanorTheme { RootScreen() } }
     }
 }
@@ -314,7 +321,7 @@ private fun RootScreen() {
         Toast.makeText(context, "Diagnostics copied", Toast.LENGTH_SHORT).show()
     }
 
-    Box(Modifier.fillMaxSize().background(Black)) {
+    Box(Modifier.fillMaxSize().background(Black).safeDrawingPadding()) {
         when (phase) {
             ScreenPhase.SETUP -> SetupScreen(
                 inputs = inputs,
