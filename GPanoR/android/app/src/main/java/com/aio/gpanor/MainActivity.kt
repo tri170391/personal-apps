@@ -657,21 +657,19 @@ private fun FinishedScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text("Latest output previews", color = Color.White, style = MaterialTheme.typography.titleMedium)
-            Row(
-                modifier = Modifier.fillMaxWidth().height(210.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutputPreviewPane(
-                    previews.getOrNull(0),
-                    Modifier.weight(1f).fillMaxHeight(),
-                    emptyLabel = "No output",
-                )
-                OutputPreviewPane(
-                    previews.getOrNull(1),
-                    Modifier.weight(1f).fillMaxHeight(),
-                    emptyLabel = "No output",
-                )
+            if (previews.isNotEmpty()) {
+                Text("Latest output previews", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(210.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    previews.take(2).forEach { preview ->
+                        OutputPreviewPane(
+                            preview,
+                            Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    }
+                }
             }
             LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(result.outcomes) { outcome ->
