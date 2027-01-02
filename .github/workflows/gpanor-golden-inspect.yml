@@ -37,3 +37,14 @@ jobs:
           rclone copyto 'gdrive:Un-360/GPanoRef.zip' /tmp/GPanoRef.zip --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID" --retries 3
           ls -lh /tmp/GPanoRef.zip
           unzip -l /tmp/GPanoRef.zip | head -80
+          echo '--- extract golden trio'
+          rm -rf /tmp/golden
+          mkdir -p /tmp/golden
+          unzip -j /tmp/GPanoRef.zip 'DSCF7889.*' -d /tmp/golden >/dev/null
+          ls -lh /tmp/golden
+          sudo apt-get update
+          sudo apt-get install -y libimage-exiftool-perl >/dev/null
+          echo '--- TIFF metadata'
+          exiftool -s -FileName -FileSize -ImageWidth -ImageHeight -BitsPerSample -Compression -PhotometricInterpretation -Make -Model -ColorSpace -'ICC_Profile:ProfileDescription' -XMP:all /tmp/golden/DSCF7889.tif | head -120
+          echo '--- reference JPEG metadata'
+          exiftool -s -FileName -FileSize -ImageWidth -ImageHeight -Make -Model -ColorSpace -'ICC_Profile:ProfileDescription' -XMP:all /tmp/golden/DSCF7889.jpg | head -160
