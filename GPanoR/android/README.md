@@ -32,8 +32,9 @@ run PRoot, Hugin, or ExifTool.
   UI, so headers and the finished screen stay clear of the status/navigation
   bars.
 - Two GPano-style output preview panes show the latest rendered JPEGs during
-  processing and on the finished screen. The finished screen hides the preview
-  section entirely when there are no outputs to display.
+  processing and on the finished screen. Finished-screen previews are decoded
+  before they are shown; if a preview cannot be loaded, its pane is omitted, and
+  the whole preview section is hidden when none load.
 - Per-file subprogress (decode → render → encode/write) is reported by the Rust
   core through JNI and folded into the single batch-level progress bar; there is
   no separate per-file bar. The preview area takes all remaining height, and an

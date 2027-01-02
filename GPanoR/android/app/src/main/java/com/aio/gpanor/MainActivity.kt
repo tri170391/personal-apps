@@ -586,6 +586,17 @@ private fun FinishedScreen(
     onNewBatch: () -> Unit,
 ) {
     var showDiagnostics by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var loadedPreviews by remember(previews) {
+        mutableStateOf(emptyList<Pair<OutputPreview, Bitmap>>())
+    }
+    LaunchedEffect(previews) {
+        loadedPreviews = withContext(Dispatchers.IO) {
+            previews.take(2).mapNotNull { preview ->
+                runCatching { loadPreviewBitmap(context, preview) }.getOrNull()?.let { preview to it }
+            }
+        }
+    }
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -645,16 +656,17 @@ private fun FinishedScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (previews.isNotEmpty()) {
+            if (loadedPreviews.isNotEmpty()) {
                 Text("Latest output previews", color = Color.White, style = MaterialTheme.typography.titleMedium)
                 Row(
                     modifier = Modifier.fillMaxWidth().height(210.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    previews.take(2).forEach { preview ->
+                    loadedPreviews.forEach { (preview, bitmap) ->
                         OutputPreviewPane(
                             preview,
                             Modifier.weight(1f).fillMaxHeight(),
+                            preloadedBitmap = bitmap,
                         )
                     }
                 }
@@ -730,12 +742,18 @@ private fun OutputPreviewPane(
     preview: OutputPreview?,
     modifier: Modifier = Modifier,
     emptyLabel: String = "Waiting for output",
+    preloadedBitmap: Bitmap? = null,
 ) {
     val context = LocalContext.current
     val sourceKey = preview?.uri?.toString() ?: preview?.cachePath
-    var bitmap by remember(sourceKey) { mutableStateOf<Bitmap?>(null) }
+    var bitmap by remember(sourceKey) { mutableStateOf<Bitmap?>(preloadedBitmap) }
     var failed by remember(sourceKey) { mutableStateOf(false) }
-    LaunchedEffect(sourceKey) {
+    LaunchedEffect(sourceKey, preloadedBitmap) {
+        if (preloadedBitmap != null) {
+            bitmap = preloadedBitmap
+            failed = false
+            return@LaunchedEffect
+        }
         bitmap = null
         failed = false
         val current = preview ?: return@LaunchedEffect
