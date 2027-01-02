@@ -55,10 +55,70 @@ jobs:
       - name: Inspect GPanoR output
         run: |
           set -euo pipefail
-          exiftool -s -FileName -FileSize -ImageWidth -ImageHeight -ColorSpace -'ICC_Profile:ProfileDescription' -XMP:all /tmp/golden/DSCF7889-gpanor.jpg | head -120
+          exiftool -s -FileName -FileSize -ImageWidth -ImageHeight -Orientation -ColorSpace -'ICC_Profile:ProfileDescription' /tmp/golden/DSCF7889-gpanor.jpg
+          exiftool -s -GPano:all /tmp/golden/DSCF7889-gpanor.jpg
           mkdir -p golden-out
           cp /tmp/golden/DSCF7889-gpanor.jpg golden-out/
           ls -lh golden-out
+
+      - name: Validate geometry and GPano records against the golden JPEG
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess
+
+          def read_metadata(path):
+              command = [
+                  "exiftool", "-j", "-ImageWidth", "-ImageHeight", "-Orientation",
+                  "-ColorSpace", "-ICC_Profile:ProfileDescription", "-GPano:all", path,
+              ]
+              return json.loads(subprocess.check_output(command, text=True))[0]
+
+          golden = read_metadata("/tmp/golden/DSCF7889.jpg")
+          produced = read_metadata("/tmp/golden/DSCF7889-gpanor.jpg")
+
+          def field(meta, key):
+              for candidate in (key, f"GPano:{key}"):
+                  if candidate in meta:
+                      return meta[candidate]
+              return None
+
+          def normalized(value):
+              return str(value).strip().lower()
+
+          gpano_keys = [
+              "ProjectionType", "UsePanoramaViewer", "FullPanoWidthPixels",
+              "FullPanoHeightPixels", "CroppedAreaImageWidthPixels",
+              "CroppedAreaImageHeightPixels", "CroppedAreaLeftPixels",
+              "CroppedAreaTopPixels",
+          ]
+          for key in gpano_keys:
+              want = field(golden, key)
+              got = field(produced, key)
+              if want is None:
+                  raise SystemExit(f"Golden JPEG has no GPano:{key}")
+              if normalized(want) != normalized(got):
+                  raise SystemExit(f"GPano:{key} mismatch: golden={want!r} produced={got!r}")
+
+          for key in ("ImageWidth", "ImageHeight"):
+              if produced.get(key) != golden.get(key):
+                  raise SystemExit(f"{key} mismatch: golden={golden.get(key)!r} produced={produced.get(key)!r}")
+          if normalized(golden.get("Orientation", 1)) != normalized(produced.get("Orientation", 1)):
+              raise SystemExit(
+                  f"Orientation mismatch: golden={golden.get('Orientation', 1)!r} "
+                  f"produced={produced.get('Orientation', 1)!r}"
+              )
+          if normalized(produced.get("ColorSpace")) != "srgb":
+              raise SystemExit(f"Output ColorSpace is not sRGB: {produced.get('ColorSpace')!r}")
+          profile = normalized(produced.get("ProfileDescription"))
+          if "srgb" not in profile:
+              raise SystemExit(f"Output ICC profile is not sRGB: {produced.get('ProfileDescription')!r}")
+
+          print("Golden geometry and GPano fields match.")
+          print(json.dumps({key: produced.get(key) for key in gpano_keys}, indent=2, ensure_ascii=False))
+          print("Expected differences: output is sRGB / no tone processing / q95 4:4:4; ",
+                "the golden JPEG is Adobe RGB with old exposure/tone and q90.") 
+          PY
 
       - name: Upload GPanoR golden output
         uses: actions/upload-artifact@v4
