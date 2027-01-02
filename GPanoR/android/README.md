@@ -31,6 +31,10 @@ run PRoot, Hugin, or ExifTool.
 - The app uses edge-to-edge windows and applies safe-drawing insets to the root
   UI, so headers and the finished screen stay clear of the status/navigation
   bars.
+- Preparation and finished screens carry only control labels and run values;
+  explanatory helper sentences, empty-state instructions, finish subtitles and
+  preview placeholder text are omitted. Preview panes stay blank until a JPEG
+  decodes.
 - Two GPano-style output preview panes show the latest rendered JPEGs during
   processing and on the finished screen. Finished-screen previews are decoded
   before they are shown; if a preview cannot be loaded, its pane is omitted, and

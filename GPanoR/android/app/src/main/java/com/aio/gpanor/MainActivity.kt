@@ -391,7 +391,7 @@ private fun SetupScreen(
         Column {
             Text("GPanoR", color = Color.White, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
             Text(
-                "Fujifilm GFX 50S + Laowa 8-15mm @ 15mm | fixed v0 profile",
+                "Fujifilm GFX 50S + Laowa 8-15mm @ 15mm",
                 color = Teal,
                 style = MaterialTheme.typography.labelLarge,
             )
@@ -405,13 +405,7 @@ private fun SetupScreen(
                 Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Input TIFFs", color = Color.White, style = MaterialTheme.typography.titleMedium)
                     Text(profileLine, color = Muted, style = MaterialTheme.typography.bodySmall)
-                    if (inputs.isEmpty()) {
-                        Text(
-                            "No TIFFs selected. Add the Lightroom-exported 16-bit TIFF files.",
-                            color = Muted,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    } else {
+                    if (inputs.isNotEmpty()) {
                         LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             items(inputs) { item ->
                                 Row(
@@ -457,10 +451,12 @@ private fun SetupScreen(
                         Text("Choose output folder")
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Overwrite existing outputs", color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                            Text("Off: existing files in the output folder are skipped.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                        }
+                        Text(
+                            "Overwrite existing outputs",
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
                         Switch(checked = overwrite, onCheckedChange = onOverwriteChange)
                     }
                     if (fileMessage != null) {
@@ -514,9 +510,9 @@ private fun ProcessingScreen(
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     when (progress.phase) {
-                        "preparing" -> "Preparing input files..."
-                        "copying" -> "Saving finished files..."
-                        else -> "Rendering with the GPanoR core..."
+                        "preparing" -> "Preparing…"
+                        "copying" -> "Saving…"
+                        else -> "Rendering…"
                     },
                     color = Teal,
                     style = MaterialTheme.typography.labelLarge,
@@ -591,26 +587,16 @@ private fun FinishedScreen(
     }
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    when {
-                        error != null -> "Batch failed"
-                        result?.cancelled == true -> "Batch stopped"
-                        else -> "Batch completed"
-                    },
-                    color = Color.White,
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Text(
-                    when {
-                        error != null -> "The batch could not be started or completed."
-                        result?.cancelled == true -> "Completed outputs were kept; unfinished files were cancelled."
-                        else -> "Processing run summary"
-                    },
-                    color = Muted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
+            Text(
+                when {
+                    error != null -> "Batch failed"
+                    result?.cancelled == true -> "Batch stopped"
+                    else -> "Batch completed"
+                },
+                color = Color.White,
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f),
+            )
             OutlinedButton(onClick = { showDiagnostics = true }) {
                 Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -732,53 +718,45 @@ private fun FinishedScreen(
 private fun OutputPreviewPane(
     preview: OutputPreview?,
     modifier: Modifier = Modifier,
-    emptyLabel: String = "Waiting for output",
     preloadedBitmap: Bitmap? = null,
 ) {
     val context = LocalContext.current
     val sourceKey = preview?.uri?.toString() ?: preview?.cachePath
     var bitmap by remember(sourceKey) { mutableStateOf<Bitmap?>(preloadedBitmap) }
-    var failed by remember(sourceKey) { mutableStateOf(false) }
     LaunchedEffect(sourceKey, preloadedBitmap) {
         if (preloadedBitmap != null) {
             bitmap = preloadedBitmap
-            failed = false
             return@LaunchedEffect
         }
         bitmap = null
-        failed = false
         val current = preview ?: return@LaunchedEffect
         if (sourceKey == null) return@LaunchedEffect
         val decoded = withContext(Dispatchers.IO) {
             runCatching { loadPreviewBitmap(context, current) }.getOrNull()
         }
         bitmap = decoded
-        failed = decoded == null
     }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            preview?.fileName ?: emptyLabel,
-            color = if (preview == null) Muted else Color.White,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        preview?.fileName?.takeIf { it.isNotBlank() }?.let { fileName ->
+            Text(
+                fileName,
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Box(
             modifier = Modifier.fillMaxWidth().weight(1f).background(Panel, RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            val image = bitmap
-            when {
-                preview == null -> Text(emptyLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
-                sourceKey == null -> Text("Preview unavailable", color = Muted, style = MaterialTheme.typography.bodySmall)
-                image != null -> Image(
+            bitmap?.let { image ->
+                Image(
                     bitmap = image.asImageBitmap(),
                     contentDescription = "Processed GPano panorama",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit,
                 )
-                failed -> Text("Preview unavailable", color = Muted, style = MaterialTheme.typography.bodySmall)
-                else -> Text("Loading preview…", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
