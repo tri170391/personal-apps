@@ -49,7 +49,7 @@ jobs:
           GPANOR_REQUIRE_GPU: "1"
 
       - name: GPU parity metrics
-        run: cargo test --locked --manifest-path GPanoR/Cargo.toml -p gpanor-core --lib gpu::tests::gpu_ewa_matches_cpu_reference -- --exact --nocapture
+        run: cargo test --locked --manifest-path GPanoR/Cargo.toml -p gpanor-core --lib gpu::tests::gpu_ewa_matches_cpu_reference -- --nocapture
         env:
           GPANOR_REQUIRE_GPU: "1"
 
@@ -76,7 +76,7 @@ jobs:
         run: cargo test --locked --manifest-path GPanoR/Cargo.toml --workspace --all-targets
 
       - name: GPU parity metrics (if an adapter is available)
-        run: cargo test --locked --manifest-path GPanoR/Cargo.toml -p gpanor-core --lib gpu::tests::gpu_ewa_matches_cpu_reference -- --exact --nocapture
+        run: cargo test --locked --manifest-path GPanoR/Cargo.toml -p gpanor-core --lib gpu::tests::gpu_ewa_matches_cpu_reference -- --nocapture
 
       - name: Profile smoke test
         run: cargo run --locked --manifest-path GPanoR/Cargo.toml -p gpanor-cli -- profile

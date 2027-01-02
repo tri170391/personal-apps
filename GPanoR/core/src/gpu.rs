@@ -544,6 +544,38 @@ mod tests {
         (encoded * 65535.0 + 0.5).clamp(0.0, 65535.0) as u16
     }
 
+    fn wide_gamut_icc() -> Vec<u8> {
+        use lcms2::{CIExyY, CIExyYTRIPLE, Profile, ToneCurve};
+
+        let white = CIExyY {
+            x: 0.3127,
+            y: 0.3290,
+            Y: 1.0,
+        };
+        let primaries = CIExyYTRIPLE {
+            Red: CIExyY {
+                x: 0.6400,
+                y: 0.3300,
+                Y: 1.0,
+            },
+            Green: CIExyY {
+                x: 0.2100,
+                y: 0.7100,
+                Y: 1.0,
+            },
+            Blue: CIExyY {
+                x: 0.1500,
+                y: 0.0600,
+                Y: 1.0,
+            },
+        };
+        let curve = ToneCurve::new(2.2);
+        Profile::new_rgb(&white, &primaries, &[&curve, &curve, &curve])
+            .expect("custom RGB profile")
+            .icc()
+            .expect("serialised custom RGB profile")
+    }
+
     #[test]
     fn gpu_ewa_matches_cpu_reference() {
         let profile = small_profile();
@@ -633,6 +665,43 @@ mod tests {
         );
         assert!(max_difference <= 8, "GPU/CPU max difference {max_difference}");
         assert!(mean <= 0.5, "GPU/CPU mean difference {mean}");
+    }
+
+    #[test]
+    fn gpu_ewa_matches_cpu_reference_with_wide_gamut_source() {
+        let profile = small_profile();
+        let rgb16 = test_pattern(64, 48);
+        let icc = wide_gamut_icc();
+        let linear = linearize_source(64, 48, &rgb16, &icc).unwrap();
+        let cpu = render_cpu_ewa(&profile, &linear).unwrap();
+        let colour_lut = build_source_colour_lut(&icc).unwrap();
+        let gpu = match render_gpu_ewa_for_test(&profile, &rgb16, &colour_lut) {
+            Ok(gpu) => gpu,
+            Err(GpuError::Unavailable(reason)) => {
+                if std::env::var("GPANOR_REQUIRE_GPU").ok().as_deref() == Some("1") {
+                    panic!("GPU required but unavailable: {reason}");
+                }
+                eprintln!("skipping wide-gamut GPU parity test: {reason}");
+                return;
+            }
+            Err(error) => panic!("GPU render failed: {error}"),
+        };
+        assert_eq!((gpu.width, gpu.height), (cpu.width, cpu.height));
+        let mut max_difference = 0u32;
+        let mut sum_difference = 0u64;
+        for (left, right) in cpu.pixels.iter().zip(gpu.pixels.iter()) {
+            for channel in 0..3 {
+                let difference = u32::from(left[channel].abs_diff(right[channel]));
+                max_difference = max_difference.max(difference);
+                sum_difference += u64::from(difference);
+            }
+        }
+        let mean = sum_difference as f64 / (cpu.pixels.len() as f64 * 3.0);
+        eprintln!(
+            "GPU/CPU parity (wide-gamut source ICC): max={max_difference} mean={mean:.6}"
+        );
+        assert!(max_difference <= 8, "wide-gamut GPU/CPU max difference {max_difference}");
+        assert!(mean <= 0.5, "wide-gamut GPU/CPU mean difference {mean}");
     }
 
     #[test]
