@@ -514,7 +514,9 @@ mod tests {
             "<rdf:Description rdf:about=\"\" ",
             "xmlns:GPano=\"http://ns.google.com/photos/1.0/panorama/\" ",
             "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" ",
-            "GPano:ProjectionType=\"stale\" xmp:CreatorTool=\"SourceTool\"/>",
+            "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" ",
+            "GPano:ProjectionType=\"stale\" xmp:CreatorTool=\"SourceTool\" ",
+            "dc:format=\"image/tiff\"/>",
             "</rdf:RDF></x:xmpmeta>"
         );
         let iptc = b"\x1c\x02\x05\x00\x05Title";
@@ -547,6 +549,11 @@ mod tests {
                 .unwrap().as_str(),
             Some("SourceTool")
         );
+        assert_eq!(
+            meta.get_property(xmpkit::ns::DC, "format")
+                .unwrap().as_str(),
+            Some("image/jpeg")
+        );
         assert!(!xmp_text.contains("stale"));
         let output_exif = exifkit::ExifReader::new().read(&bytes).unwrap().0;
         assert_eq!(
@@ -571,6 +578,23 @@ mod tests {
         assert_eq!(
             output_exif.get(exifkit::tag::COLOR_SPACE).unwrap(),
             Some(exifkit::tag::ColorSpace::Srgb)
+        );
+        assert_eq!(
+            output_exif.get(exifkit::tag::Y_CB_CR_POSITIONING).unwrap(),
+            Some(exifkit::tag::YCbCrPositioning::Centered)
+        );
+        assert_eq!(
+            output_exif.get(exifkit::tag::COMPONENTS_CONFIGURATION).unwrap(),
+            Some(exifkit::value::ComponentsConfiguration([
+                exifkit::tag::ColorComponent::Y,
+                exifkit::tag::ColorComponent::Cb,
+                exifkit::tag::ColorComponent::Cr,
+                exifkit::tag::ColorComponent::Absent,
+            ]))
+        );
+        assert_eq!(
+            output_exif.get(exifkit::tag::FLASHPIX_VERSION).unwrap(),
+            Some(*b"0100")
         );
         assert_eq!(
             output_exif

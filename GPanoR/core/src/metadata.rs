@@ -8,8 +8,11 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use exifkit::container::{blocks_from, xmp_from, BlockKind};
-use exifkit::tag::{self, Category, ColorSpace, Orientation, Tag};
+use exifkit::tag::{
+    self, Category, ColorComponent, ColorSpace, Orientation, Tag, YCbCrPositioning,
+};
 use exifkit::{Exif, ExifReader, ExifWriter};
+use exifkit::value::ComponentsConfiguration;
 
 use crate::error::{CoreError, Result};
 
@@ -147,6 +150,23 @@ pub fn encode_exif_for_output(
     if let Err(error) = exif.set(tag::COLOR_SPACE, ColorSpace::Srgb) {
         warnings.push(format!("source EXIF colour space could not be updated: {error}"));
         return None;
+    }
+    if let Err(error) = exif.set(tag::Y_CB_CR_POSITIONING, YCbCrPositioning::Centered) {
+        warnings.push(format!("JPEG EXIF YCbCrPositioning could not be set: {error}"));
+    }
+    if let Err(error) = exif.set(
+        tag::COMPONENTS_CONFIGURATION,
+        ComponentsConfiguration([
+            ColorComponent::Y,
+            ColorComponent::Cb,
+            ColorComponent::Cr,
+            ColorComponent::Absent,
+        ]),
+    ) {
+        warnings.push(format!("JPEG EXIF ComponentsConfiguration could not be set: {error}"));
+    }
+    if let Err(error) = exif.set(tag::FLASHPIX_VERSION, *b"0100") {
+        warnings.push(format!("JPEG EXIF FlashpixVersion could not be set: {error}"));
     }
     exif.remove_unwritable();
 

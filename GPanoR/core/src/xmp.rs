@@ -146,6 +146,14 @@ fn update_descriptive_properties(
                 .map_err(|error| error.to_string())?;
         }
     }
+    if meta.has_property(xmpkit::ns::DC, "format") {
+        meta.set_property(
+            xmpkit::ns::DC,
+            "format",
+            XmpValue::String("image/jpeg".into()),
+        )
+        .map_err(|error| error.to_string())?;
+    }
     Ok(())
 }
 
@@ -217,7 +225,9 @@ mod tests {
             "    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n",
             "    xmlns:tiff=\"http://ns.adobe.com/tiff/1.0/\"\n",
             "    xmlns:exif=\"http://ns.adobe.com/exif/1.0/\"\n",
+            "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n",
             "    GPano:ProjectionType=\"stale\" xmp:CreatorTool=\"SourceTool\"\n",
+            "    dc:format=\"image/tiff\"\n",
             "    tiff:ImageWidth=\"8256\" tiff:ImageLength=\"6192\" tiff:Orientation=\"6\"\n",
             "    exif:PixelXDimension=\"8256\" exif:PixelYDimension=\"6192\" />\n",
             " </rdf:RDF>\n",
@@ -257,6 +267,11 @@ mod tests {
             meta.get_property(xmpkit::ns::EXIF, "PixelXDimension")
                 .unwrap().as_int(),
             Some(7833)
+        );
+        assert_eq!(
+            meta.get_property(xmpkit::ns::DC, "format")
+                .unwrap().as_str(),
+            Some("image/jpeg")
         );
     }
 
