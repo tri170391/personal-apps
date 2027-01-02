@@ -17,6 +17,7 @@ class RelativeKnob extends StatefulWidget {
     this.onChanged,
     this.size = 56,
     this.centerText,
+    this.stickyZero = false,
     this.semanticLabel,
     this.semanticValue,
   });
@@ -29,6 +30,9 @@ class RelativeKnob extends StatefulWidget {
 
   /// Optional compact readout drawn inside the knob.
   final String? centerText;
+
+  /// Snaps values within 2% of the range to zero and resists leaving zero.
+  final bool stickyZero;
   final String? semanticLabel;
   final String? semanticValue;
 
@@ -74,9 +78,11 @@ class _RelativeKnobState extends State<RelativeKnob> {
     final delta = details.localPosition - start;
     final travel = (delta.dx - delta.dy) / _dragTravel;
     final range = widget.maximum - widget.minimum;
-    final next = (_dragStartValue + travel * range)
-        .clamp(widget.minimum, widget.maximum)
-        .toDouble();
+    var next = _dragStartValue + travel * range;
+    if (widget.stickyZero && next.abs() <= range * 0.02) {
+      next = 0;
+    }
+    next = next.clamp(widget.minimum, widget.maximum).toDouble();
     if (next != widget.value) {
       widget.onChanged?.call(next);
     }

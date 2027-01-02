@@ -800,6 +800,7 @@ class _EditorScreenState extends State<EditorScreen> {
             minimum: -180,
             maximum: 180,
             onChanged: _setHorizon,
+            stickyZero: true,
           ),
           _buildPreviewKnob(
             scheme,
@@ -809,6 +810,7 @@ class _EditorScreenState extends State<EditorScreen> {
             minimum: -180,
             maximum: 180,
             onChanged: _setYaw,
+            stickyZero: true,
           ),
           _buildPreviewKnob(
             scheme,
@@ -818,6 +820,7 @@ class _EditorScreenState extends State<EditorScreen> {
             minimum: -90,
             maximum: 90,
             onChanged: _setPitch,
+            stickyZero: true,
           ),
           _buildPreviewKnob(
             scheme,
@@ -829,6 +832,19 @@ class _EditorScreenState extends State<EditorScreen> {
             onChanged: zoomChanged,
             centerText: zoomCenterText,
             semanticValue: zoomSemanticValue,
+          ),
+          Tooltip(
+            message: 'Reset horizon, yaw and pitch to the starting view',
+            child: TextButton(
+              onPressed: _exporting ? null : _resetViewAngles,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 44),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('Reset'),
+            ),
           ),
         ],
       ),
@@ -843,6 +859,7 @@ class _EditorScreenState extends State<EditorScreen> {
     required double minimum,
     required double maximum,
     required ValueChanged<double>? onChanged,
+    bool stickyZero = false,
     String? centerText,
     String? semanticValue,
   }) {
@@ -862,6 +879,7 @@ class _EditorScreenState extends State<EditorScreen> {
             maximum: maximum,
             onChanged: onChanged,
             size: 56,
+            stickyZero: stickyZero,
             centerText: centerText ?? _signedDegrees(clamped),
             semanticLabel: label,
             semanticValue: semanticValue ?? _signedDegrees(clamped),
@@ -1152,6 +1170,20 @@ class _EditorScreenState extends State<EditorScreen> {
         yawDeg: yaw,
         pitchDeg: pitch,
         horizonCorrectionDeg: _state.horizonBarDeg,
+        focal35Mm: 0.0,
+      ),
+    );
+  }
+
+  void _resetViewAngles() {
+    if (_exporting) return;
+    final initial = widget.initialState;
+    _apply(
+      editorSetView(
+        sessionId: widget.sessionId,
+        yawDeg: initial.yawDeg,
+        pitchDeg: initial.pitchDeg,
+        horizonCorrectionDeg: initial.horizonBarDeg,
         focal35Mm: 0.0,
       ),
     );
