@@ -75,7 +75,25 @@ fn merge_source_xmp(text: &str, g: &GpanoFields) -> std::result::Result<String, 
     }
     set_gpano_properties(&mut meta, g)?;
     update_descriptive_properties(&mut meta, g)?;
-    meta.serialize_packet().map_err(|error| error.to_string())
+    let packet = meta.serialize_packet().map_err(|error| error.to_string())?;
+    Ok(normalize_serialized_xmp(packet))
+}
+
+/// xmpkit 0.1.6 writes nested RDF structures as
+/// `<rdf:Description rdf:parseType="Resource">`. `rdf:parseType` is only valid
+/// on a property element, not on a node element, so Adobe XMPCore rejects the
+/// whole packet (Aves then sees no GPano metadata). Remove that attribute while
+/// keeping the nested description form, which is valid RDF/XML.
+fn normalize_serialized_xmp(packet: String) -> String {
+    packet
+        .replace(
+            "<rdf:Description rdf:parseType=\"Resource\">",
+            "<rdf:Description>",
+        )
+        .replace(
+            "<rdf:Description rdf:parseType=\"Resource\"/>",
+            "<rdf:Description/>",
+        )
 }
 
 fn set_gpano_properties(
@@ -273,6 +291,41 @@ mod tests {
                 .unwrap().as_str(),
             Some("image/jpeg")
         );
+    }
+
+    #[test]
+    fn nested_description_parse_type_is_removed() {
+        let packet = "<rdf:Description rdf:parseType=\"Resource\"><xmp:CreatorTool>A</xmp:CreatorTool></rdf:Description>";
+        assert_eq!(
+            normalize_serialized_xmp(packet.into()),
+            "<rdf:Description><xmp:CreatorTool>A</xmp:CreatorTool></rdf:Description>"
+        );
+    }
+
+    #[test]
+    fn nested_source_structs_are_adobe_xmpcore_compatible() {
+        let g = TemplateProfile::template_v0().gpano_fields();
+        let source = concat!(
+            "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n",
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n",
+            " <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"\n",
+            "   xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\">\n",
+            "  <rdf:Description rdf:about=\"\">\n",
+            "   <crs:Look rdf:parseType=\"Resource\">\n",
+            "    <crs:Name>Adobe Color</crs:Name>\n",
+            "   </crs:Look>\n",
+            "  </rdf:Description>\n",
+            " </rdf:RDF>\n",
+            "</x:xmpmeta>\n",
+            "<?xpacket end=\"w\"?>"
+        );
+        let raw = XmpMeta::parse(source).unwrap().serialize_packet().unwrap();
+        assert!(raw.contains("<rdf:Description rdf:parseType=\"Resource\">"));
+        let build = output_xmp(Some(source.as_bytes()), &g);
+        assert!(build.warnings.is_empty());
+        assert!(!build.packet.contains("<rdf:Description rdf:parseType=\"Resource\">"));
+        assert!(build.packet.contains("crs:Name"));
+        XmpMeta::parse(&build.packet).unwrap();
     }
 
     #[test]
