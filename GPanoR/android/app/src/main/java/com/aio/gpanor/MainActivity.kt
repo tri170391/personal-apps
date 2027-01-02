@@ -141,7 +141,9 @@ private fun RootScreen() {
     var inputs by remember { mutableStateOf(listOf<InputSelection>()) }
     var outputTree by remember { mutableStateOf(prefs.getString("output_tree", null)?.let(Uri::parse)) }
     var outputLabel by remember { mutableStateOf("Choose output folder") }
-    var overwrite by remember { mutableStateOf(false) }
+    var overwrite by remember {
+        mutableStateOf(prefs.getBoolean("overwrite_existing", false))
+    }
     var progress by remember { mutableStateOf(ProgressInfo()) }
     var previews by remember { mutableStateOf(listOf<OutputPreview>()) }
     var result by remember { mutableStateOf<BatchResult?>(null) }
@@ -333,7 +335,10 @@ private fun RootScreen() {
                 onAddFiles = { pickFiles.launch(arrayOf("*/*")) },
                 onRemove = { item -> inputs = inputs.filterNot { it == item } },
                 onChooseOutput = { pickOutput.launch(null) },
-                onOverwriteChange = { overwrite = it },
+                onOverwriteChange = {
+                    overwrite = it
+                    prefs.edit().putBoolean("overwrite_existing", it).apply()
+                },
                 onStart = ::startBatch,
                 onOpenSource = ::openSource,
             )

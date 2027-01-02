@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::{CoreError, Result};
-use crate::pipeline::{atomic_write, process_tiff_with_progress, ProcessOptions};
+use crate::input::SourceInput;
+use crate::pipeline::{atomic_write, process_tiff_source_with_progress, ProcessOptions};
 use crate::profile::TemplateProfile;
 use crate::render::RenderBackend;
 
@@ -146,15 +147,17 @@ pub fn output_name_for(input: &Path) -> String {
 
 /// Stream a SHA-256 of the input file.
 pub fn sha256_file(path: &Path) -> Result<String> {
-    let mut file = File::open(path).map_err(|e| CoreError::Path {
-        path: path.to_path_buf(),
-        message: e.to_string(),
-    })?;
+    sha256_source(&SourceInput::from(path))
+}
+
+/// Stream a SHA-256 from a path or an already-open descriptor.
+pub fn sha256_source(source: &SourceInput) -> Result<String> {
+    let mut file = source.open()?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 1 << 20];
     loop {
         let read = file.read(&mut buffer).map_err(|e| CoreError::Path {
-            path: path.to_path_buf(),
+            path: source.label().to_path_buf(),
             message: e.to_string(),
         })?;
         if read == 0 {
@@ -211,6 +214,18 @@ pub fn process_batch(
     on_event: &mut dyn FnMut(BatchEvent),
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<BatchOutcome> {
+    let sources: Vec<SourceInput> = inputs.iter().cloned().map(SourceInput::from).collect();
+    process_batch_sources(&sources, profile, options, on_event, cancelled)
+}
+
+/// Process a batch from paths or already-open descriptors.
+pub fn process_batch_sources(
+    inputs: &[SourceInput],
+    profile: &TemplateProfile,
+    options: &BatchOptions,
+    on_event: &mut dyn FnMut(BatchEvent),
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<BatchOutcome> {
     if options.parallelism == 0 {
         return Err(CoreError::InvalidInput(
             "parallelism must be at least 1".into(),
@@ -240,7 +255,7 @@ pub fn process_batch(
 
     let batch_started = Instant::now();
     let started_at_unix_ms = unix_ms_now();
-    let names: Vec<String> = inputs.iter().map(|path| output_name_for(path)).collect();
+    let names: Vec<String> = inputs.iter().map(|source| output_name_for(source.label())).collect();
     let outputs: Vec<PathBuf> = names
         .iter()
         .map(|name| options.output_dir.join(name))
@@ -329,7 +344,7 @@ enum BatchMessage {
 #[allow(clippy::too_many_arguments)]
 fn process_batch_entry(
     index: usize,
-    inputs: &[PathBuf],
+    inputs: &[SourceInput],
     outputs: &[PathBuf],
     names: &[String],
     counts: &HashMap<&str, usize>,
@@ -339,7 +354,7 @@ fn process_batch_entry(
     on_progress: &mut dyn FnMut(f32),
 ) -> BatchFileEntry {
     let started = Instant::now();
-    let mut entry = blank_entry(&inputs[index], &outputs[index]);
+    let mut entry = blank_entry(inputs[index].label(), &outputs[index]);
     if stop.load(Ordering::Relaxed) {
         entry.status = BatchStatus::Cancelled;
         entry.error = Some("batch cancelled before this file started".into());
@@ -358,7 +373,7 @@ fn process_batch_entry(
             outputs[index].display()
         ));
     } else {
-        match sha256_file(&inputs[index]) {
+        match sha256_source(&inputs[index]) {
             Err(error) => entry.error = Some(error.to_string()),
             Ok(hash) => {
                 entry.input_sha256 = Some(hash);
@@ -375,7 +390,7 @@ fn process_batch_entry(
                         let mut borrowed = progress_cell.borrow_mut();
                         (*borrowed)(fraction);
                     };
-                    match process_tiff_with_progress(
+                    match process_tiff_source_with_progress(
                         &inputs[index],
                         &outputs[index],
                         profile,
@@ -409,7 +424,7 @@ fn process_batch_entry(
 
 #[allow(clippy::too_many_arguments)]
 fn run_batch_sequential(
-    inputs: &[PathBuf],
+    inputs: &[SourceInput],
     outputs: &[PathBuf],
     names: &[String],
     counts: &HashMap<&str, usize>,
@@ -438,7 +453,7 @@ fn run_batch_sequential(
         on_event(BatchEvent::Started {
             index,
             total,
-            input: inputs[index].clone(),
+            input: inputs[index].label().to_path_buf(),
             output: outputs[index].clone(),
         });
         let entry = {
@@ -476,7 +491,7 @@ fn run_batch_sequential(
 
 #[allow(clippy::too_many_arguments)]
 fn run_batch_parallel(
-    inputs: &[PathBuf],
+    inputs: &[SourceInput],
     outputs: &[PathBuf],
     names: &[String],
     counts: &HashMap<&str, usize>,
@@ -544,7 +559,7 @@ fn run_batch_parallel(
                 Ok(BatchMessage::Started(index)) => on_event(BatchEvent::Started {
                     index,
                     total,
-                    input: inputs[index].clone(),
+                    input: inputs[index].label().to_path_buf(),
                     output: outputs[index].clone(),
                 }),
                 Ok(BatchMessage::Progress(index, fraction)) => {
@@ -572,7 +587,7 @@ fn run_batch_parallel(
         if slot.is_some() {
             continue;
         }
-        let mut entry = blank_entry(&inputs[index], &outputs[index]);
+        let mut entry = blank_entry(inputs[index].label(), &outputs[index]);
         if stopped {
             entry.status = BatchStatus::Cancelled;
             entry.error = Some("batch cancelled before this file started".into());
@@ -594,7 +609,7 @@ fn run_batch_parallel(
 
 #[allow(clippy::too_many_arguments)]
 fn mark_remaining_cancelled(
-    inputs: &[PathBuf],
+    inputs: &[SourceInput],
     outputs: &[PathBuf],
     entries: &mut [Option<BatchFileEntry>],
     start: usize,
@@ -606,7 +621,7 @@ fn mark_remaining_cancelled(
         if entries[index].is_some() {
             continue;
         }
-        let mut entry = blank_entry(&inputs[index], &outputs[index]);
+        let mut entry = blank_entry(inputs[index].label(), &outputs[index]);
         entry.status = BatchStatus::Cancelled;
         entry.error = Some(reason.to_string());
         on_event(BatchEvent::Finished {
@@ -856,6 +871,36 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.manifest.summary.succeeded, 1);
         assert!(output_dir.join("linked.jpg").is_file());
+        drop(opened);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_reads_an_open_descriptor_without_a_readable_path() {
+        use std::fs::File;
+        use std::os::unix::io::AsRawFd;
+
+        let dir = temp_dir("fdinput");
+        let icc = srgb_icc_profile().unwrap();
+        let source = dir.join("source.tif");
+        write_tiff(&source, &icc);
+        let opened = File::open(&source).unwrap();
+        let label = dir.join("not-present").join("fdscan.tif");
+        let inputs = [SourceInput::from_fd(opened.as_raw_fd(), label.clone())];
+        let output_dir = dir.join("outputs");
+        let outcome = process_batch_sources(
+            &inputs,
+            &small_profile(),
+            &cpu_options(&output_dir),
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(outcome.manifest.summary.succeeded, 1);
+        assert_eq!(outcome.manifest.files[0].status, BatchStatus::Success);
+        assert_eq!(outcome.manifest.files[0].input_sha256.as_ref().unwrap().len(), 64);
+        assert!(output_dir.join("fdscan.jpg").is_file());
         drop(opened);
         let _ = fs::remove_dir_all(&dir);
     }

@@ -2,7 +2,6 @@
 //! single-page TIFF. EXIF orientation is applied to the pixel raster; the
 //! returned image is upright. Unsupported layouts fail loudly.
 
-use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
@@ -11,6 +10,7 @@ use tiff::tags::Tag;
 use tiff::ColorType;
 
 use crate::error::{CoreError, Result};
+use crate::input::SourceInput;
 
 /// The fixed 8256x6192 RGB16 source needs about 292.5 MiB decoded, above the
 /// tiff crate's default 256 MiB ceiling. Keep a bounded ceiling large enough
@@ -29,10 +29,12 @@ pub struct DecodedTiff {
 }
 
 pub fn decode_tiff(path: &Path) -> Result<DecodedTiff> {
-    let file = File::open(path).map_err(|e| CoreError::Path {
-        path: path.to_path_buf(),
-        message: e.to_string(),
-    })?;
+    decode_tiff_source(&SourceInput::from(path))
+}
+
+/// Decode a TIFF from a path or an already-open descriptor.
+pub fn decode_tiff_source(source: &SourceInput) -> Result<DecodedTiff> {
+    let file = source.open()?;
     let mut limits = Limits::default();
     limits.decoding_buffer_size = MAX_DECODING_BYTES;
     limits.intermediate_buffer_size = MAX_DECODING_BYTES;
@@ -134,6 +136,7 @@ fn apply_orientation(
 mod tests {
     use super::*;
     use crate::colour::srgb_icc_profile;
+    use std::fs::File;
     use std::time::{SystemTime, UNIX_EPOCH};
     use tiff::encoder::{colortype::RGB8, Compression, DeflateLevel, TiffEncoder};
 

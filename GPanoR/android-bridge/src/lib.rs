@@ -5,9 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use gpanor_core::{
-    process_batch, BatchEvent, BatchOptions, BatchStatus, RenderBackend, TemplateProfile,
+    process_batch_sources, BatchEvent, BatchOptions, BatchStatus, RenderBackend, SourceInput,
+    TemplateProfile,
 };
-use jni::objects::{JObject, JObjectArray, JString};
+use jni::objects::{JIntArray, JObject, JObjectArray, JString};
 use jni::sys::{jboolean, jint, jstring};
 use jni::JNIEnv;
 use serde_json::json;
@@ -70,6 +71,16 @@ fn read_inputs(env: &mut JNIEnv, inputs: &JObjectArray) -> Result<Vec<String>, S
     Ok(values)
 }
 
+fn read_fds(env: &mut JNIEnv, fds: &JIntArray) -> Result<Vec<i32>, String> {
+    let count = env
+        .get_array_length(fds)
+        .map_err(|e| format!("could not read input descriptor count: {e}"))?;
+    let mut values = vec![0i32; count.max(0) as usize];
+    env.get_int_array_region(fds, 0, &mut values)
+        .map_err(|e| format!("could not read input descriptors: {e}"))?;
+    Ok(values)
+}
+
 fn backend_for(name: &str) -> RenderBackend {
     match name.to_ascii_lowercase().as_str() {
         "cpu" => RenderBackend::Cpu,
@@ -81,6 +92,7 @@ fn backend_for(name: &str) -> RenderBackend {
 fn run_batch_inner(
     env: &mut JNIEnv,
     inputs: &JObjectArray,
+    input_fds: &JIntArray,
     output_dir: &JString,
     manifest_path: &JString,
     skip_existing: bool,
@@ -89,10 +101,25 @@ fn run_batch_inner(
     backend: &JString,
 ) -> Result<String, String> {
     let input_names = read_inputs(env, inputs)?;
+    let input_fds = read_fds(env, input_fds)?;
+    if input_fds.len() != input_names.len() {
+        return Err("input descriptor count does not match input count".into());
+    }
     let output_dir = PathBuf::from(read_string(env, output_dir)?);
     let manifest_path = PathBuf::from(read_string(env, manifest_path)?);
     let backend = backend_for(&read_string(env, backend)?);
-    let inputs: Vec<PathBuf> = input_names.into_iter().map(PathBuf::from).collect();
+    let inputs: Vec<SourceInput> = input_names
+        .into_iter()
+        .zip(input_fds)
+        .map(|(name, fd)| {
+            let label = PathBuf::from(name);
+            if fd >= 0 {
+                SourceInput::from_fd(fd, label)
+            } else {
+                SourceInput::from_path(label)
+            }
+        })
+        .collect();
 
     CANCEL.store(false, Ordering::SeqCst);
     {
@@ -152,7 +179,7 @@ fn run_batch_inner(
         }
     };
     let cancelled = || CANCEL.load(Ordering::SeqCst);
-    let result = process_batch(&inputs, &profile, &options, &mut on_event, &cancelled);
+    let result = process_batch_sources(&inputs, &profile, &options, &mut on_event, &cancelled);
     {
         let mut state = progress().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         state.finished = true;
@@ -170,6 +197,7 @@ pub extern "system" fn Java_com_aio_gpanor_core_NativeCore_runBatch(
     mut env: JNIEnv,
     _this: JObject,
     inputs: JObjectArray,
+    input_fds: JIntArray,
     output_dir: JString,
     manifest_path: JString,
     skip_existing: jboolean,
@@ -180,6 +208,7 @@ pub extern "system" fn Java_com_aio_gpanor_core_NativeCore_runBatch(
     let result = run_batch_inner(
         &mut env,
         &inputs,
+        &input_fds,
         &output_dir,
         &manifest_path,
         skip_existing != 0,

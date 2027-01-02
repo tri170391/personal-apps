@@ -3,7 +3,6 @@
 //! output raster. Semantic processing happens when the output JPEG metadata is
 //! assembled.
 
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -15,6 +14,7 @@ use exifkit::{Exif, ExifReader, ExifWriter};
 use exifkit::value::ComponentsConfiguration;
 
 use crate::error::{CoreError, Result};
+use crate::input::SourceInput;
 
 #[derive(Debug, Clone, Default)]
 pub struct SourceMetadata {
@@ -28,11 +28,13 @@ pub struct SourceMetadata {
 /// image raster. Malformed metadata is reported as a warning and omitted;
 /// failure to open the file itself is an error.
 pub fn read_source_metadata(path: &Path) -> Result<SourceMetadata> {
+    read_source_metadata_source(&SourceInput::from(path))
+}
+
+/// Read source metadata from a path or an already-open descriptor.
+pub fn read_source_metadata_source(source: &SourceInput) -> Result<SourceMetadata> {
     let mut warnings = Vec::new();
-    let file = File::open(path).map_err(|error| CoreError::Path {
-        path: path.to_path_buf(),
-        message: error.to_string(),
-    })?;
+    let file = source.open()?;
     let xmp = match xmp_from(file) {
         Ok(xmp) => xmp,
         Err(error) => {
@@ -40,12 +42,7 @@ pub fn read_source_metadata(path: &Path) -> Result<SourceMetadata> {
             None
         }
     };
-    let exif = match ExifReader::new().read_from(File::open(path).map_err(|error| {
-        CoreError::Path {
-            path: path.to_path_buf(),
-            message: error.to_string(),
-        }
-    })?) {
+    let exif = match ExifReader::new().read_from(source.open()?) {
         Ok((exif, _diagnostics)) => Some(exif),
         Err(error) => {
             warnings.push(format!("source EXIF could not be read: {error}"));
@@ -53,11 +50,8 @@ pub fn read_source_metadata(path: &Path) -> Result<SourceMetadata> {
         }
     };
 
-    let iptc = match blocks_from(File::open(path).map_err(|error| CoreError::Path {
-        path: path.to_path_buf(),
-        message: error.to_string(),
-    })?) {
-        Ok(blocks) => read_iptc_block(path, &blocks, &mut warnings)?,
+    let iptc = match blocks_from(source.open()?) {
+        Ok(blocks) => read_iptc_block(source, &blocks, &mut warnings)?,
         Err(error) => {
             warnings.push(format!("source metadata blocks could not be listed: {error}"));
             None
@@ -78,7 +72,7 @@ pub fn read_source_metadata(path: &Path) -> Result<SourceMetadata> {
 }
 
 fn read_iptc_block(
-    path: &Path,
+    source: &SourceInput,
     blocks: &[exifkit::container::Block],
     warnings: &mut Vec<String>,
 ) -> Result<Option<Vec<u8>>> {
@@ -91,18 +85,15 @@ fn read_iptc_block(
     }
     let len = usize::try_from(block.range.end.saturating_sub(block.range.start))
         .map_err(|_| CoreError::Metadata("IPTC block is too large".into()))?;
-    let mut file = File::open(path).map_err(|error| CoreError::Path {
-        path: path.to_path_buf(),
-        message: error.to_string(),
-    })?;
+    let mut file = source.open()?;
     file.seek(SeekFrom::Start(block.range.start))
         .map_err(|error| CoreError::Path {
-            path: path.to_path_buf(),
+            path: source.label().to_path_buf(),
             message: error.to_string(),
         })?;
     let mut bytes = vec![0u8; len];
     file.read_exact(&mut bytes).map_err(|error| CoreError::Path {
-        path: path.to_path_buf(),
+        path: source.label().to_path_buf(),
         message: error.to_string(),
     })?;
     Ok(Some(bytes))

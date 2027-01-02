@@ -8,12 +8,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::colour::{build_source_colour_lut, linearize_source, srgb_icc_profile};
 use crate::error::{CoreError, Result};
+use crate::input::SourceInput;
 use crate::gpu::{render_gpu_ewa_with_progress, GPU_BACKEND_NAME};
 use crate::jpeg::{encode_jpeg_with_metadata, JpegMetadata};
-use crate::metadata::{encode_exif_for_output, read_source_metadata, SourceMetadata};
+use crate::metadata::{encode_exif_for_output, read_source_metadata_source, SourceMetadata};
 use crate::profile::TemplateProfile;
 use crate::render::{render_cpu_ewa_with_progress, RenderBackend};
-use crate::tiff_source::decode_tiff;
+use crate::tiff_source::decode_tiff_source;
 use crate::xmp::output_xmp;
 
 /// Processing options for the CPU bootstrap path.
@@ -78,6 +79,18 @@ pub fn process_tiff_with_progress(
     cancel: Option<&AtomicBool>,
     progress: Option<&dyn Fn(f32)>,
 ) -> Result<ProcessReport> {
+    process_tiff_source_with_progress(&SourceInput::from(input), output, profile, options, cancel, progress)
+}
+
+/// Process one TIFF from a path or an already-open descriptor.
+pub fn process_tiff_source_with_progress(
+    input: &SourceInput,
+    output: &Path,
+    profile: &TemplateProfile,
+    options: ProcessOptions,
+    cancel: Option<&AtomicBool>,
+    progress: Option<&dyn Fn(f32)>,
+) -> Result<ProcessReport> {
     let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
     let last_progress = Cell::new(0.0f32);
     let report = |fraction: f32| {
@@ -99,7 +112,7 @@ pub fn process_tiff_with_progress(
             output.display()
         )));
     }
-    let decoded = decode_tiff(input)?;
+    let decoded = decode_tiff_source(input)?;
     report(0.16);
     if cancelled() {
         return Err(CoreError::Cancelled);
@@ -120,7 +133,7 @@ pub fn process_tiff_with_progress(
         iptc,
         exif,
         warnings: mut warnings,
-    } = read_source_metadata(input)?;
+    } = read_source_metadata_source(input)?;
     report(0.20);
     if cancelled() {
         return Err(CoreError::Cancelled);

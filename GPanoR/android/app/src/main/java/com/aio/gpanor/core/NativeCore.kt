@@ -8,6 +8,7 @@ object NativeCore {
 
     external fun runBatch(
         inputs: Array<String>,
+        inputFds: IntArray,
         outputDir: String,
         manifestPath: String,
         skipExisting: Boolean,

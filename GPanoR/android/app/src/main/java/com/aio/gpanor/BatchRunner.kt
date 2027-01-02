@@ -12,8 +12,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Paths
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -24,7 +22,6 @@ object BatchRunner {
     private const val STALE_WORK_DIR_AGE_MS = 24L * 60L * 60L * 1000L
 
     private data class DirectInput(
-        val link: File,
         val descriptor: ParcelFileDescriptor,
     )
 
@@ -93,6 +90,7 @@ object BatchRunner {
         val usedNames = mutableSetOf<String>()
         val stagedNames = linkedMapOf<String, String>()
         val stagedInputs = mutableListOf<File>()
+        val inputFds = mutableListOf<Int>()
         var prepared = 0
         for (selection in plan.inputs) {
             if (cancel.get()) return cancelledResult(plan.inputs.size)
@@ -106,10 +104,10 @@ object BatchRunner {
                     phase = "preparing",
                 )
             )
-            val linked = runCatching {
-                tryDirectInput(context, selection.uri, target, directInputs)
-            }.getOrDefault(false)
-            if (!linked) {
+            val directFd = runCatching {
+                openDirectDescriptor(context, selection.uri, directInputs)
+            }.getOrDefault(-1)
+            if (directFd < 0) {
                 onProgress(
                     ProgressInfo(
                         total = plan.inputs.size,
@@ -121,6 +119,9 @@ object BatchRunner {
                 if (!copyUriToFile(context, selection.uri, target, cancel)) {
                     return cancelledResult(plan.inputs.size)
                 }
+                inputFds.add(-1)
+            } else {
+                inputFds.add(directFd)
             }
             stagedInputs.add(target)
             stagedNames[stageName] = selection.displayName
@@ -162,6 +163,7 @@ object BatchRunner {
                 manifestResult.set(
                     NativeCore.runBatch(
                         stagedInputs.map { it.absolutePath }.toTypedArray(),
+                        inputFds.toIntArray(),
                         outputDir.absolutePath,
                         manifestFile.absolutePath,
                         true,
@@ -318,41 +320,35 @@ object BatchRunner {
         )
     }
 
-    /** Give the native core a stable basename while pointing at the already-open SAF descriptor. */
-    private fun tryDirectInput(
+    /**
+     * Return an already-open seekable SAF descriptor for the core. The core receives
+     * the descriptor through JNI and never reopens the provider path. Return -1 when
+     * the provider is not seekable or cannot be opened so the caller stages a copy.
+     */
+    private fun openDirectDescriptor(
         context: Context,
         uri: Uri,
-        target: File,
         directInputs: MutableList<DirectInput>,
-    ): Boolean {
-        val descriptor = context.contentResolver.openFileDescriptor(uri, "r") ?: return false
-        try {
+    ): Int {
+        val descriptor = context.contentResolver.openFileDescriptor(uri, "r") ?: return -1
+        return try {
             val size = Os.lseek(descriptor.fileDescriptor, 0, OsConstants.SEEK_END)
             Os.lseek(descriptor.fileDescriptor, 0, OsConstants.SEEK_SET)
             if (size < 0) {
                 descriptor.close()
-                return false
+                -1
+            } else {
+                directInputs.add(DirectInput(descriptor))
+                descriptor.fd
             }
-            val link = Paths.get("/proc/self/fd/${descriptor.fd}")
-            runCatching { Files.deleteIfExists(target.toPath()) }
-            Files.createSymbolicLink(target.toPath(), link)
-            if (!target.isFile || target.length() != size) {
-                runCatching { Files.deleteIfExists(target.toPath()) }
-                descriptor.close()
-                return false
-            }
-            directInputs.add(DirectInput(target, descriptor))
-            return true
         } catch (error: Exception) {
-            runCatching { Files.deleteIfExists(target.toPath()) }
             runCatching { descriptor.close() }
-            return false
+            -1
         }
     }
 
     private fun cleanupDirectInputs(inputs: MutableList<DirectInput>) {
         for (input in inputs) {
-            runCatching { Files.deleteIfExists(input.link.toPath()) }
             runCatching { input.descriptor.close() }
         }
         inputs.clear()
