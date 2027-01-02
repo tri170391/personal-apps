@@ -86,17 +86,6 @@ class _RelativeKnobState extends State<RelativeKnob> {
     });
   }
 
-  void _nudge(double rangeFraction) {
-    if (!_enabled) return;
-    final range = widget.maximum - widget.minimum;
-    final next = (widget.value + range * rangeFraction)
-        .clamp(widget.minimum, widget.maximum)
-        .toDouble();
-    if (next != widget.value) {
-      widget.onChanged?.call(next);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -105,8 +94,6 @@ class _RelativeKnobState extends State<RelativeKnob> {
       enabled: _enabled,
       label: widget.semanticLabel,
       value: widget.semanticValue,
-      onIncrease: _enabled ? () => _nudge(0.01) : null,
-      onDecrease: _enabled ? () => _nudge(-0.01) : null,
       child: MouseRegion(
         cursor: _enabled ? SystemMouseCursors.grab : SystemMouseCursors.basic,
         child: GestureDetector(
