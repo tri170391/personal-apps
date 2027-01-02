@@ -22,10 +22,13 @@ standard texts used by this project are in this directory.
 | `bumpalo` | 3.20.4 | MIT OR Apache-2.0 | <https://github.com/fitzgen/bumpalo> |
 | `bytemuck` | 1.25.2 | Zlib OR Apache-2.0 OR MIT | <https://github.com/Lokathor/bytemuck> |
 | `bytemuck_derive` | 1.12.1 | Zlib OR Apache-2.0 OR MIT | <https://github.com/Lokathor/bytemuck> |
+| `bytes` | 1.12.2 | MIT | <https://github.com/tokio-rs/bytes> |
 | `cc` | 1.17.0 | MIT OR Apache-2.0 | <https://github.com/rust-lang/cc-rs> |
+| `cesu8` | 1.1.0 | Apache-2.0/MIT | <https://github.com/emk/cesu8-rs> |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | <https://github.com/rust-lang/cfg-if> |
 | `cfg_aliases` | 0.2.2 | MIT | <https://github.com/katharostech/cfg_aliases> |
 | `codespan-reporting` | 0.13.1 | Apache-2.0 | <https://github.com/brendanzab/codespan> |
+| `combine` | 4.6.10 | MIT | <https://github.com/Marwes/combine> |
 | `concurrent-queue` | 2.5.0 | Apache-2.0 OR MIT | <https://github.com/smol-rs/concurrent-queue> |
 | `const-oid` | 0.10.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | `cpufeatures` | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
@@ -65,6 +68,7 @@ standard texts used by this project are in this directory.
 | `jiff` | 1.2.0 | Unlicense OR MIT | <https://github.com/BurntSushi/jiff> |
 | `jiff-core` | 1.1.2 | Unlicense OR MIT | <https://github.com/BurntSushi/jiff> |
 | `jiff-static` | 1.2.0 | Unlicense OR MIT | <https://github.com/BurntSushi/jiff> |
+| `jni` | 0.21.1 | MIT/Apache-2.0 | <https://github.com/jni-rs/jni-rs> |
 | `jni-sys` | 0.3.1 | MIT OR Apache-2.0 | <https://github.com/jni-rs/jni-sys> |
 | `jni-sys` | 0.4.1 | MIT OR Apache-2.0 | <https://github.com/jni-rs/jni-sys> |
 | `jni-sys-macros` | 0.4.1 | MIT OR Apache-2.0 | <https://github.com/jni-rs/jni-sys> |
@@ -124,6 +128,7 @@ standard texts used by this project are in this directory.
 | `rgb` | 0.8.53 | MIT | <https://github.com/kornelski/rust-rgb> |
 | `rustc-hash` | 1.1.0 | Apache-2.0/MIT | <https://github.com/rust-lang-nursery/rustc-hash> |
 | `rustversion` | 1.0.23 | MIT OR Apache-2.0 | <https://github.com/dtolnay/rustversion> |
+| `same-file` | 1.0.6 | Unlicense/MIT | <https://github.com/BurntSushi/same-file> |
 | `scopeguard` | 1.2.0 | MIT OR Apache-2.0 | <https://github.com/bluss/scopeguard> |
 | `serde` | 1.0.230 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | `serde_core` | 1.0.230 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
@@ -140,7 +145,9 @@ standard texts used by this project are in this directory.
 | `static_assertions` | 1.1.0 | MIT OR Apache-2.0 | <https://github.com/nvzqz/static-assertions-rs> |
 | `syn` | 2.0.119 | MIT OR Apache-2.0 | <https://github.com/dtolnay/syn> |
 | `syn` | 3.0.15 | MIT OR Apache-2.0 | <https://github.com/dtolnay/syn> |
+| `thiserror` | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
 | `thiserror` | 2.0.31 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
+| `thiserror-impl` | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
 | `thiserror-impl` | 2.0.31 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
 | `tiff` | 0.11.3 | MIT | <https://github.com/image-rs/image-tiff> |
 | `tokio` | 1.55.1 | MIT | <https://github.com/tokio-rs/tokio> |
@@ -148,6 +155,7 @@ standard texts used by this project are in this directory.
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/dtolnay/unicode-ident> |
 | `unicode-width` | 0.2.3 | MIT OR Apache-2.0 | <https://github.com/unicode-rs/unicode-width> |
 | `version_check` | 0.9.5 | MIT/Apache-2.0 | <https://github.com/SergioBenitez/version_check> |
+| `walkdir` | 2.5.1 | Unlicense/MIT | <https://github.com/BurntSushi/walkdir> |
 | `wasm-bindgen` | 0.2.132 | MIT OR Apache-2.0 | <https://github.com/wasm-bindgen/wasm-bindgen> |
 | `wasm-bindgen-futures` | 0.4.82 | MIT OR Apache-2.0 | <https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/futures> |
 | `wasm-bindgen-macro` | 0.2.132 | MIT OR Apache-2.0 | <https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro> |
@@ -166,6 +174,7 @@ standard texts used by this project are in this directory.
 | `wgpu-naga-bridge` | 31.0.1 | MIT OR Apache-2.0 | <https://github.com/gfx-rs/wgpu> |
 | `wgpu-sync` | 31.0.1 | MIT OR Apache-2.0 | <https://github.com/gfx-rs/wgpu> |
 | `wgpu-types` | 31.0.1 | MIT OR Apache-2.0 | <https://github.com/gfx-rs/wgpu> |
+| `winapi-util` | 0.1.11 | Unlicense OR MIT | <https://github.com/BurntSushi/winapi-util> |
 | `windows` | 0.62.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-collections` | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-core` | 0.62.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
@@ -176,8 +185,17 @@ standard texts used by this project are in this directory.
 | `windows-numerics` | 0.3.1 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-result` | 0.4.1 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-strings` | 0.5.1 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows-sys` | 0.45.0 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows-targets` | 0.42.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-threading` | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows_aarch64_gnullvm` | 0.42.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows_aarch64_msvc` | 0.42.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows_i686_gnu` | 0.42.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows_i686_msvc` | 0.42.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows_x86_64_gnu` | 0.42.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows_x86_64_gnullvm` | 0.42.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows_x86_64_msvc` | 0.42.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `xml-rs` | 0.8.29 | MIT | <https://github.com/kornelski/xml-rs> |
 | `xmpkit` | 0.1.6 | MIT OR Apache-2.0 | <https://github.com/cavivie/xmpkit> |
 | `zerocopy` | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | <https://github.com/google/zerocopy> |
@@ -187,4 +205,4 @@ standard texts used by this project are in this directory.
 | `zune-core` | 0.5.6 | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image> |
 | `zune-jpeg` | 0.5.19 | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg> |
 
-179 crates listed.
+197 crates listed.
