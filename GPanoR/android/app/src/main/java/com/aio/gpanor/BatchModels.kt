@@ -40,3 +40,23 @@ data class BatchResult(
     val outcomes: List<OutputOutcome>,
     val error: String? = null,
 )
+
+val ACTIVE_BATCH_PHASES = setOf("preparing", "processing", "copying")
+
+data class BatchState(
+    val phase: String,
+    val planId: String,
+    val total: Int = 0,
+    val processed: Int = 0,
+    val succeeded: Int = 0,
+    val skipped: Int = 0,
+    val failed: Int = 0,
+    val current: String = "",
+    val startedAtMs: Long = 0L,
+    val finishedAtMs: Long? = null,
+    val error: String? = null,
+    val cancelled: Boolean = false,
+    val result: BatchResult? = null,
+) {
+    val isActive: Boolean get() = phase in ACTIVE_BATCH_PHASES
+}

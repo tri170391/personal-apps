@@ -1,12 +1,12 @@
 package com.aio.gpanor
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -60,9 +60,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import com.aio.gpanor.core.NativeCore
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -71,7 +71,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 private val Black = Color(0xFF000000)
 private val Panel = Color(0xFF101112)
@@ -111,7 +110,6 @@ private fun GpanorTheme(content: @Composable () -> Unit) {
 private fun RootScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val prefs = remember { context.getSharedPreferences("gpanor_prefs", Context.MODE_PRIVATE) }
     var phase by remember { mutableStateOf(ScreenPhase.SETUP) }
     var inputs by remember { mutableStateOf(listOf<InputSelection>()) }
@@ -123,7 +121,8 @@ private fun RootScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
     var startedAt by remember { mutableLongStateOf(0L) }
-    var cancelToken by remember { mutableStateOf(AtomicBoolean(false)) }
+    var pendingStart by remember { mutableStateOf(false) }
+    var lastResumeAttempt by remember { mutableLongStateOf(0L) }
     var fileMessage by remember { mutableStateOf<String?>(null) }
     var profileLine by remember { mutableStateOf("8256 x 6192 -> 7833 x 6216 | 215 deg HFOV") }
 
@@ -136,6 +135,38 @@ private fun RootScreen() {
             val outputH = json.optInt("outputHeight")
             val hfov = json.optString("outputHfovDeg")
             profileLine = "$sourceW x $sourceH -> $outputW x $outputH | $hfov deg HFOV"
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) { BatchStore.readState(context) }
+        if (loaded != null) {
+            if (loaded.isActive) {
+                val plan = withContext(Dispatchers.IO) { BatchStore.readPlan(context) }
+                if (plan == null) {
+                    error = "The previous batch could not be resumed."
+                    phase = ScreenPhase.FINISHED
+                } else {
+                    phase = ScreenPhase.PROCESSING
+                    startedAt = loaded.startedAtMs
+                    progress = ProgressInfo(
+                        total = loaded.total,
+                        processed = loaded.processed,
+                        succeeded = loaded.succeeded,
+                        skipped = loaded.skipped,
+                        failed = loaded.failed,
+                        current = loaded.current,
+                        phase = loaded.phase,
+                    )
+                    if (!BatchService.isActive()) {
+                        runCatching { BatchService.start(context) }
+                    }
+                }
+            } else {
+                phase = ScreenPhase.FINISHED
+                result = loaded.result
+                error = loaded.error
+            }
         }
     }
 
@@ -200,14 +231,7 @@ private fun RootScreen() {
         }
     }
 
-    LaunchedEffect(phase) {
-        while (phase == ScreenPhase.PROCESSING) {
-            elapsedSeconds = ((System.currentTimeMillis() - startedAt).coerceAtLeast(0L) / 1000L)
-            delay(1000L)
-        }
-    }
-
-    fun startBatch() {
+    fun beginBatch() {
         val tree = outputTree ?: return
         if (inputs.isEmpty()) return
         val plan = BatchPlan(
@@ -216,35 +240,107 @@ private fun RootScreen() {
             outputTreeUri = tree,
             overwrite = overwrite,
         )
-        cancelToken = AtomicBoolean(false)
-        val token = cancelToken
+        val now = System.currentTimeMillis()
+        val state = BatchState(
+            phase = "preparing",
+            planId = plan.id,
+            total = inputs.size,
+            current = "Preparing files...",
+            startedAtMs = now,
+        )
+        try {
+            BatchStore.writePlan(context, plan)
+            BatchStore.writeState(context, state)
+        } catch (failure: Throwable) {
+            fileMessage = "Could not start the batch: ${failure.message}"
+            return
+        }
         result = null
         error = null
         progress = ProgressInfo(total = inputs.size, phase = "preparing", current = "Preparing files...")
-        startedAt = System.currentTimeMillis()
+        startedAt = now
         elapsedSeconds = 0L
+        lastResumeAttempt = 0L
         phase = ScreenPhase.PROCESSING
-        scope.launch {
-            try {
-                val batchResult = withContext(Dispatchers.IO) {
-                    BatchRunner.run(context, plan, token) { update ->
-                        mainHandler.post { progress = update }
-                    }
-                }
-                result = batchResult
-            } catch (cancelled: CancellationException) {
-                error = null
-            } catch (failure: Throwable) {
-                error = failure.message ?: failure.toString()
-            } finally {
-                phase = ScreenPhase.FINISHED
+        runCatching { BatchService.start(context) }.onFailure { failure ->
+            val message = failure.message ?: failure.toString()
+            runCatching {
+                BatchStore.writeState(
+                    context,
+                    state.copy(phase = "error", error = message, finishedAtMs = System.currentTimeMillis()),
+                )
             }
+            error = message
+            phase = ScreenPhase.FINISHED
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        if (pendingStart) {
+            pendingStart = false
+            beginBatch()
+        }
+    }
+
+    fun startBatch() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingStart = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            beginBatch()
+        }
+    }
+
+    LaunchedEffect(phase) {
+        if (phase != ScreenPhase.PROCESSING) return@LaunchedEffect
+        while (phase == ScreenPhase.PROCESSING) {
+            val state = withContext(Dispatchers.IO) { BatchStore.readState(context) }
+            if (state != null) {
+                startedAt = state.startedAtMs.takeIf { it > 0 } ?: startedAt
+                if (state.isActive) {
+                    progress = ProgressInfo(
+                        total = state.total,
+                        processed = state.processed,
+                        succeeded = state.succeeded,
+                        skipped = state.skipped,
+                        failed = state.failed,
+                        current = state.current,
+                        phase = state.phase,
+                    )
+                } else {
+                    result = state.result
+                    error = state.error
+                    phase = ScreenPhase.FINISHED
+                    break
+                }
+            }
+            elapsedSeconds = ((System.currentTimeMillis() - startedAt).coerceAtLeast(0L) / 1000L)
+            val now = System.currentTimeMillis()
+            if (!BatchService.isActive() && now - lastResumeAttempt > 3000L) {
+                lastResumeAttempt = now
+                val planExists = withContext(Dispatchers.IO) { BatchStore.readPlan(context) != null }
+                if (planExists) {
+                    runCatching { BatchService.start(context) }.onFailure { failure ->
+                        error = failure.message ?: failure.toString()
+                        phase = ScreenPhase.FINISHED
+                    }
+                } else {
+                    error = "The batch could not be resumed."
+                    phase = ScreenPhase.FINISHED
+                }
+                if (phase != ScreenPhase.PROCESSING) break
+            }
+            delay(400L)
         }
     }
 
     fun cancelBatch() {
-        cancelToken.set(true)
-        NativeCore.cancel()
+        runCatching { BatchService.cancel(context) }
     }
 
     fun openOutput(uri: Uri) {
@@ -279,11 +375,15 @@ private fun RootScreen() {
                 error = error,
                 onOpen = ::openOutput,
                 onNewBatch = {
+                    runCatching { BatchStore.clearState(context) }
                     phase = ScreenPhase.SETUP
                     result = null
                     error = null
                     inputs = emptyList()
                     progress = ProgressInfo()
+                    startedAt = 0L
+                    elapsedSeconds = 0L
+                    pendingStart = false
                     fileMessage = null
                 },
             )
@@ -441,7 +541,7 @@ private fun ProcessingScreen(
                     Text(progress.current, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Text(
-                    "Keep GPanoR open while this first shell is processing.",
+                    "You can leave GPanoR; the batch continues with a notification.",
                     color = Muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -477,7 +577,7 @@ private fun FinishedScreen(
                 when {
                     error != null -> "The batch could not be started or completed."
                     result?.cancelled == true -> "Completed outputs were kept; unfinished files were cancelled."
-                    else -> "Processing run summary",
+                    else -> "Processing run summary"
                 },
                 color = Muted,
                 style = MaterialTheme.typography.bodySmall,

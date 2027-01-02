@@ -86,6 +86,8 @@ object BatchRunner {
             )
         }
 
+        if (cancel.get()) return cancelledResult(plan.inputs.size)
+
         NativeCore.resetProgress()
         val manifestResult = AtomicReference<String?>(null)
         val workerError = AtomicReference<Throwable?>(null)
