@@ -122,6 +122,61 @@ jobs:
                   print('  ' + line)
           PY
 
+      - name: Validate metadata audit
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          
+          def meta(path):
+              return json.loads(Path(path).read_text())[0]
+          
+          source = meta('/tmp/meta/DSCF7889.tif.exiftool.json')
+          out = meta('/tmp/meta/DSCF7889-gpanor.jpg.exiftool.json')
+          manifest = json.loads(Path('/tmp/golden/produced/manifest.json').read_text())
+          
+          source_xmp = {k for k in source if k.startswith('XMP-') and not k.startswith('XMP-GPano:')}
+          out_xmp = {k for k in out if k.startswith('XMP-') and not k.startswith('XMP-GPano:')}
+          missing_xmp = sorted(source_xmp - out_xmp)
+          if missing_xmp:
+              raise SystemExit(f'XMP keys lost: {missing_xmp}')
+          
+          source_iptc = {k: source[k] for k in source if k.startswith('IPTC:')}
+          out_iptc = {k: out[k] for k in out if k.startswith('IPTC:')}
+          if source_iptc != out_iptc:
+              raise SystemExit(f'IPTC mismatch: missing={sorted(set(source_iptc) - set(out_iptc))}')
+          
+          required = [
+              'IFD0:YCbCrPositioning',
+              'ExifIFD:ComponentsConfiguration',
+              'ExifIFD:FlashpixVersion',
+              'IFD0:Orientation',
+              'ExifIFD:ExifImageWidth',
+              'ExifIFD:ExifImageHeight',
+              'ExifIFD:ColorSpace',
+          ]
+          missing_exif = [key for key in required if key not in out]
+          if missing_exif:
+              raise SystemExit(f'Required JPEG EXIF tags missing: {missing_exif}')
+          if out.get('XMP-dc:Format') != 'image/jpeg':
+              raise SystemExit(f'Unexpected XMP-dc:Format: {out.get("XMP-dc:Format")!r}')
+          
+          if manifest.get('cancelled'):
+              raise SystemExit('Produced manifest is cancelled')
+          files = manifest.get('files', [])
+          if len(files) != 1 or files[0].get('status') != 'success':
+              raise SystemExit(f'Produced manifest status: {files}')
+          if files[0].get('warnings'):
+              raise SystemExit(f'Produced manifest warnings: {files[0]["warnings"]}')
+          
+          validate = Path('/tmp/meta/DSCF7889-gpanor.jpg.validate.txt').read_text()
+          bad = [line for line in validate.splitlines() if 'Missing required' in line or line.strip().startswith('Error')]
+          if bad:
+              raise SystemExit('Output metadata validation failures: ' + '; '.join(bad))
+          
+          print('Golden metadata audit passed: source XMP and IPTC preserved; required JPEG EXIF fields present; output validates with no required-tag errors.')
+          PY
+
       - name: Upload metadata report
         uses: actions/upload-artifact@v4
         with:
