@@ -65,12 +65,13 @@ jobs:
       - name: Build Rust core for Android
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+        working-directory: GPanoR
         run: |
           cargo ndk -t arm64-v8a -P 35 \
-            -o GPanoR/android/app/src/main/jniLibs \
-            build --manifest-path GPanoR/Cargo.toml --locked --release -p gpanor-android-bridge
-          test -f GPanoR/android/app/src/main/jniLibs/arm64-v8a/libgpanor_android.so
-          ls -lh GPanoR/android/app/src/main/jniLibs/arm64-v8a/libgpanor_android.so
+            -o android/app/src/main/jniLibs \
+            build --locked --release -p gpanor-android-bridge
+          test -f android/app/src/main/jniLibs/arm64-v8a/libgpanor_android.so
+          ls -lh android/app/src/main/jniLibs/arm64-v8a/libgpanor_android.so
 
       - name: Read app version
         id: app-version
