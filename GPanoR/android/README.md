@@ -9,12 +9,19 @@ run PRoot, Hugin, or ExifTool.
 
 - Pick one or more TIFFs with the Android document picker, choose an output
   folder, and run the fixed v0 camera/lens profile.
-- Seekable local SAF inputs are opened through their file descriptor and linked
-  by basename into the app cache, so the large source TIFF is not copied.
-  Cloud/non-seekable providers fall back to an app-private staging copy.
-  The temporary input/output work directory is removed when the batch ends.
-  Finished JPEGs are copied through app-private staging, so there are no broad
-  storage permissions and no silent overwrites.
+- Seekable local SAF inputs are passed to the Rust core as open descriptors via
+  JNI; the core duplicates each descriptor for every read. The large source TIFF
+  is never copied or reopened through scoped storage. Cloud/non-seekable
+  providers fall back to an app-private staging copy. The temporary
+  input/output work directory is removed when the batch ends. Finished JPEGs
+  are copied through app-private staging, so there are no broad storage
+  permissions and no silent overwrites.
+- The overwrite-existing toggle is saved in app preferences and persists across
+  batches and app restarts.
+- Rendering requests a high-performance GPU adapter via wgpu and falls back to
+  CPU if unavailable; the Diagnostics report records the backend and fallback
+  reason. File processing currently runs one file at a time, and CPU-side
+  rendering and GPU tile planning are single-threaded.
 - Processing runs in the activity's foreground coroutine. There is no batch
   service, notification or process-death resume; keep GPanoR open while a batch
   runs.
