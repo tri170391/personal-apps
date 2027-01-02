@@ -477,7 +477,7 @@ class _EditorScreenState extends State<EditorScreen> {
             ),
           ),
         ),
-        _buildHorizonBar(context, scheme),
+        _buildPreviewKnobs(context, scheme),
       ],
     );
   }
@@ -761,53 +761,94 @@ class _EditorScreenState extends State<EditorScreen> {
     return buffer.toString().trimRight();
   }
 
-  Widget _buildHorizonBar(BuildContext context, ColorScheme scheme) {
+  Widget _buildPreviewKnobs(BuildContext context, ColorScheme scheme) {
     final textTheme = Theme.of(context).textTheme;
-    final value = _state.horizonBarDeg.clamp(-180.0, 180.0).toDouble();
+    final horizon = _state.horizonBarDeg.clamp(-180.0, 180.0).toDouble();
+    final yaw = _state.yawDeg.clamp(-180.0, 180.0).toDouble();
+    final pitch = _state.pitchDeg.clamp(-90.0, 90.0).toDouble();
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
-          const Tooltip(
-            message: 'Rotate the frame so the horizon is level',
-            child: Icon(Icons.horizontal_rule, size: 20),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            'Horizon',
-            style: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-          ),
-          const Spacer(),
-          RelativeKnob(
-            value: value,
+          _buildPreviewKnob(
+            scheme,
+            textTheme,
+            icon: Icons.horizontal_rule,
+            label: 'Horizon',
+            value: horizon,
             minimum: -180,
             maximum: 180,
             onChanged: _setHorizon,
-            size: 44,
-            semanticLabel: 'Horizon',
-            semanticValue: _signedDegrees(value),
           ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 64,
-            child: Text(
-              _signedDegrees(value),
-              textAlign: TextAlign.end,
-              style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-            ),
+          _buildPreviewKnob(
+            scheme,
+            textTheme,
+            icon: Icons.swap_horiz,
+            label: 'Yaw',
+            value: yaw,
+            minimum: -180,
+            maximum: 180,
+            onChanged: _setYaw,
           ),
-          Tooltip(
-            message: 'Reset horizon to the source metadata default',
-            child: TextButton(
-              onPressed: _exporting ? null : _resetHorizon,
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(0, 36),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          _buildPreviewKnob(
+            scheme,
+            textTheme,
+            icon: Icons.swap_vert,
+            label: 'Pitch',
+            value: pitch,
+            minimum: -90,
+            maximum: 90,
+            onChanged: _setPitch,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPreviewKnob(
+    ColorScheme scheme,
+    TextTheme textTheme, {
+    required IconData icon,
+    required String label,
+    required double value,
+    required double minimum,
+    required double maximum,
+    required ValueChanged<double> onChanged,
+  }) {
+    final clamped = value.isFinite
+        ? value.clamp(minimum, maximum).toDouble()
+        : 0.0;
+    return Tooltip(
+      message: label,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 4),
+              SizedBox(
+                width: 50,
+                child: Text(
+                  _signedDegrees(clamped),
+                  style: textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
-              child: const Text('Reset'),
-            ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          RelativeKnob(
+            value: clamped,
+            minimum: minimum,
+            maximum: maximum,
+            onChanged: onChanged,
+            size: 44,
+            semanticLabel: label,
+            semanticValue: _signedDegrees(clamped),
           ),
         ],
       ),
@@ -1063,99 +1104,6 @@ class _EditorScreenState extends State<EditorScreen> {
         _panelLabel(scheme, textTheme, 'FRAMING'),
         const SizedBox(height: 8),
         _buildFocalSection(scheme, textTheme),
-        const SizedBox(height: 12),
-        Divider(color: scheme.outlineVariant.withValues(alpha: 0.2)),
-        const SizedBox(height: 8),
-        _buildFineControls(scheme, textTheme),
-      ],
-    );
-  }
-
-  Widget _buildFineControls(
-    ColorScheme scheme,
-    TextTheme textTheme,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _panelLabel(scheme, textTheme, 'YAW & PITCH'),
-        const SizedBox(height: 6),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: _buildAngleControl(
-                scheme,
-                textTheme,
-                label: 'Yaw',
-                value: _state.yawDeg,
-                minimum: -180,
-                maximum: 180,
-                onChanged: _setYaw,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _buildAngleControl(
-                scheme,
-                textTheme,
-                label: 'Pitch',
-                value: _state.pitchDeg,
-                minimum: -90,
-                maximum: 90,
-                onChanged: _setPitch,
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildAngleControl(
-    ColorScheme scheme,
-    TextTheme textTheme, {
-    required String label,
-    required double value,
-    required double minimum,
-    required double maximum,
-    required ValueChanged<double> onChanged,
-  }) {
-    final clamped = value.isFinite
-        ? value.clamp(minimum, maximum).toDouble()
-        : 0.0;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Text(
-              label,
-              style: textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            const Spacer(),
-            Text(
-              _signedDegrees(clamped),
-              style: textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Center(
-          child: RelativeKnob(
-            value: clamped,
-            minimum: minimum,
-            maximum: maximum,
-            onChanged: onChanged,
-            size: 48,
-            semanticLabel: label,
-            semanticValue: _signedDegrees(clamped),
-          ),
-        ),
       ],
     );
   }
@@ -1312,17 +1260,6 @@ class _EditorScreenState extends State<EditorScreen> {
       editorSetHorizon(
         sessionId: widget.sessionId,
         correctionDeg: value,
-      ),
-    );
-  }
-
-  void _resetHorizon() {
-    if (_exporting) return;
-    final initial = widget.summary.horizonBarDeg;
-    _apply(
-      editorSetHorizon(
-        sessionId: widget.sessionId,
-        correctionDeg: initial.isFinite ? initial : 0.0,
       ),
     );
   }
