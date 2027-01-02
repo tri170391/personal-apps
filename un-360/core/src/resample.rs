@@ -690,20 +690,32 @@ fn map_output_pixel(
             let denominator = 4.0 * focal * focal + radius_squared;
             let inverse = 1.0 / denominator;
             let inverse_squared = inverse * inverse;
-            let dx = 4.0 * focal * x * inverse;
-            let dy = 4.0 * focal * y * inverse;
-            let dz = (4.0 * focal * focal - radius_squared) * inverse;
-            (
-                dx,
-                dy,
-                dz,
+            let direction = [
+                4.0 * focal * x * inverse,
+                4.0 * focal * y * inverse,
+                (4.0 * focal * focal - radius_squared) * inverse,
+            ];
+            let derivative_x = [
                 4.0 * focal * (4.0 * focal * focal - x * x + y * y) * inverse_squared,
                 -8.0 * focal * x * y * inverse_squared,
                 -16.0 * focal * focal * x * inverse_squared,
+            ];
+            let derivative_y = [
                 -8.0 * focal * x * y * inverse_squared,
                 4.0 * focal * (4.0 * focal * focal + x * x - y * y) * inverse_squared,
                 -16.0 * focal * focal * y * inverse_squared,
-            )
+            ];
+            let rotate = |v: [f64; 3]| {
+                [
+                    orientation[0][0] * v[0] + orientation[0][1] * v[1] + orientation[0][2] * v[2],
+                    orientation[1][0] * v[0] + orientation[1][1] * v[1] + orientation[1][2] * v[2],
+                    orientation[2][0] * v[0] + orientation[2][1] * v[1] + orientation[2][2] * v[2],
+                ]
+            };
+            let d = rotate(direction);
+            let ddx = rotate(derivative_x);
+            let ddy = rotate(derivative_y);
+            (d[0], d[1], d[2], ddx[0], ddx[1], ddx[2], ddy[0], ddy[1], ddy[2])
         }
     };
     let point = geometry.source_point_for_direction(crate::view::Vec3::new(dx, dy, dz))?;
@@ -839,7 +851,7 @@ fn bessel_j1(x: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::gpano::{PanoGeometry, Pose, ValidationState};
-    use crate::view::Aspect;
+    use crate::view::{Aspect, Projection};
 
     fn full_geometry() -> PanoGeometry {
         PanoGeometry {
@@ -879,6 +891,54 @@ mod tests {
         approx(ewa_lanczos_sharp_weight(0.0), (0.5 * PI) * (0.5 * PI), 1e-12);
         approx(ewa_lanczos_sharp_weight(EWA_LANCZOS_SHARP_SUPPORT), 0.0, 1e-6);
         assert!(ewa_lanczos_sharp_weight(EWA_LANCZOS_SHARP_SUPPORT + 1e-9) == 0.0);
+    }
+
+    #[test]
+    fn output_pixels_map_through_the_view_orientation_for_all_projections() {
+        let geometry = full_geometry();
+        for projection in [
+            Projection::Rectilinear,
+            Projection::Cylindrical,
+            Projection::Stereographic,
+        ] {
+            let view = View::from_euler(
+                0.35,
+                -0.20,
+                0.15,
+                100.0_f64.to_radians(),
+                Aspect::R16x9,
+            )
+            .with_projection(projection);
+            let plan = geometry.plan_output(&view).expect("output plan");
+            let orientation = view.orientation.to_mat3();
+            for (pixel_x, pixel_y) in [
+                (0usize, 0usize),
+                (plan.width as usize / 5, plan.height as usize / 3),
+                (
+                    plan.width as usize - 1,
+                    plan.height as usize - 1,
+                ),
+            ] {
+                let x = (pixel_x as f64 + 0.5) - plan.width as f64 / 2.0;
+                let y = plan.height as f64 / 2.0 - (pixel_y as f64 + 0.5);
+                let mapping = map_output_pixel(
+                    &geometry,
+                    &plan,
+                    orientation,
+                    projection,
+                    x,
+                    y,
+                )
+                .expect("mapped pixel");
+                let u = ((pixel_x as f64 + 0.5) / plan.width as f64) * 2.0 - 1.0;
+                let v = 1.0 - ((pixel_y as f64 + 0.5) / plan.height as f64) * 2.0;
+                let expected = geometry
+                    .source_point_for_direction(view.ray_dir(u, v))
+                    .expect("covered direction");
+                approx(mapping.point.x, expected.x, 1e-6);
+                approx(mapping.point.y, expected.y, 1e-6);
+            }
+        }
     }
 
     #[test]
