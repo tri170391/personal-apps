@@ -560,18 +560,6 @@ private fun ProcessingScreen(
                 if (progress.current.isNotBlank()) {
                     Text(progress.current, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                if (progress.phase == "processing") {
-                    LinearProgressIndicator(
-                        progress = { fileFraction },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Teal,
-                    )
-                    Text(
-                        "Current file ${(fileFraction * 100).roundToInt()}%",
-                        color = Muted,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
                 Text(
                     "Keep GPanoR open; this foreground batch stops if the app is closed.",
                     color = Muted,

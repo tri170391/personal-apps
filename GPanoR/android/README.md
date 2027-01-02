@@ -35,9 +35,9 @@ run PRoot, Hugin, or ExifTool.
   processing and on the finished screen. The finished screen hides the preview
   section entirely when there are no outputs to display.
 - Per-file subprogress (decode → render → encode/write) is reported by the Rust
-  core through JNI and shown below the batch progress bar. The batch bar
-  includes the active file's fraction, and an animated spinner indicates that
-  the foreground batch is working.
+  core through JNI and folded into the single batch-level progress bar; there is
+  no separate per-file bar. The preview area takes all remaining height, and an
+  animated spinner indicates that the foreground batch is working.
 - Output JPEGs embed an sRGB ICC profile and GPano XMP. Source XMP properties are
   retained, the GPano fields are replaced with the fixed output geometry, and the
   packet is normalized for Adobe XMPCore so viewers such as Aves and Google
