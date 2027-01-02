@@ -41,7 +41,7 @@ jobs:
           chmod 600 "$HOME/.config/rclone/rclone.conf"
           rclone copyto 'gdrive:Un-360/GPanoRef.zip' /tmp/GPanoRef.zip --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID" --retries 3
           mkdir -p /tmp/golden
-          unzip -j -o /tmp/GPanoRef.zip 'DSCF7889.tif' 'DSCF7889.jpg' -d /tmp/golden >/dev/null
+          unzip -j -o /tmp/GPanoRef.zip 'DSCF7889.tif' 'DSCF7889.jpg' 'DSCF7889.RAF' -d /tmp/golden >/dev/null
           ls -lh /tmp/golden
 
       - name: Build release CLI
@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/meta
-          for f in /tmp/golden/DSCF7889.tif /tmp/golden/DSCF7889.jpg /tmp/golden/DSCF7889-gpanor.jpg; do
+          for f in /tmp/golden/DSCF7889.tif /tmp/golden/DSCF7889.jpg /tmp/golden/DSCF7889-gpanor.jpg /tmp/golden/DSCF7889.RAF; do
             base=$(basename "$f")
             exiftool -G1 -a -s -j -n "$f" > "/tmp/meta/$base.exiftool.json"
             exiftool -validate -warning -error -a "$f" > "/tmp/meta/$base.validate.txt" 2>&1 || true
@@ -83,7 +83,7 @@ jobs:
               text = str(value).replace('\n', ' ').replace('\r', ' ')
               return text if len(text) <= limit else text[:limit] + '...'
           
-          for base in ('DSCF7889.tif', 'DSCF7889.jpg', 'DSCF7889-gpanor.jpg'):
+          for base in ('DSCF7889.tif', 'DSCF7889.jpg', 'DSCF7889-gpanor.jpg', 'DSCF7889.RAF'):
               path = Path('/tmp/meta') / f'{base}.exiftool.json'
               meta = json.loads(path.read_text())[0]
               print()
@@ -99,7 +99,7 @@ jobs:
                   print(f'{group} ({len(tags)} tags):')
                   for key, value in tags:
                       print(f'  {key} = {clip(value)}')
-              for group in ('MakerNotes', 'IPTC', 'Photoshop', 'ICC_Profile', 'ICC-header', 'JFIF', 'File'):
+              for group in ('MakerNotes', 'FujiFilm', 'RAF', 'IPTC', 'Photoshop', 'ICC_Profile', 'ICC-header', 'JFIF', 'File'):
                   if group not in group_counts(meta):
                       continue
                   tags = [(k, v) for k, v in meta.items() if k.split(':', 1)[0] == group]
