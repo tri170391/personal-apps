@@ -69,7 +69,7 @@ jobs:
 
           def read_metadata(path):
               command = [
-                  "exiftool", "-j", "-ImageWidth", "-ImageHeight", "-Orientation",
+                  "exiftool", "-j", "-n", "-ImageWidth", "-ImageHeight", "-Orientation",
                   "-ColorSpace", "-ICC_Profile:ProfileDescription", "-XMP-GPano:all", path,
               ]
               return json.loads(subprocess.check_output(command, text=True))[0]
