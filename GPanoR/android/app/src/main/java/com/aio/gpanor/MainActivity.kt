@@ -512,7 +512,6 @@ private fun ProcessingScreen(
             shape = RoundedCornerShape(18.dp),
         ) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Processing", color = Color.White, style = MaterialTheme.typography.headlineSmall)
                 Text(
                     when (progress.phase) {
                         "preparing" -> "Preparing input files..."
