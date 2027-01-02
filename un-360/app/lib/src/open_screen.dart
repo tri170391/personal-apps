@@ -85,7 +85,7 @@ class _OpenScreenState extends State<OpenScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _buildHeader(scheme, textTheme),
+                        _buildHeader(textTheme),
                         const SizedBox(height: 26),
                         if (wide)
                           Row(
@@ -101,13 +101,6 @@ class _OpenScreenState extends State<OpenScreen> {
                           const SizedBox(height: 16),
                           actionCard,
                         ],
-                        const SizedBox(height: 22),
-                        Text(
-                          'JPEG with valid GPano geometry  ·  source ICC honoured  ·  sRGB export',
-                          style: textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
                       ],
                     ),
                   ),
@@ -120,7 +113,7 @@ class _OpenScreenState extends State<OpenScreen> {
     );
   }
 
-  Widget _buildHeader(ColorScheme scheme, TextTheme textTheme) {
+  Widget _buildHeader(TextTheme textTheme) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -144,13 +137,6 @@ class _OpenScreenState extends State<OpenScreen> {
                 'Un-360',
                 style: textTheme.headlineMedium?.copyWith(
                   fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                'Cut a natural, straight frame from a GPano panorama.',
-                style: textTheme.bodyLarge?.copyWith(
-                  color: scheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -185,14 +171,6 @@ class _OpenScreenState extends State<OpenScreen> {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 14),
-          Text(
-            'Choose an equirectangular JPEG with usable GPano geometry from Files or your gallery. Files without it are rejected rather than guessed at.',
-            style: textTheme.bodyMedium?.copyWith(
-              color: scheme.onSurfaceVariant,
-              height: 1.35,
-            ),
           ),
           const SizedBox(height: 18),
           Wrap(
@@ -386,11 +364,6 @@ class _OpenScreenState extends State<OpenScreen> {
               visualDensity: VisualDensity.comfortable,
             ),
           ),
-          const SizedBox(height: 10),
-          Text(
-            'The frame shape is fixed for this edit. Change it here by returning to this screen.',
-            style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.35),
-          ),
           const SizedBox(height: 22),
           Text(
             'Projection',
@@ -415,11 +388,6 @@ class _OpenScreenState extends State<OpenScreen> {
             style: const ButtonStyle(
               visualDensity: VisualDensity.comfortable,
             ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Rectilinear is the normal flat-photo projection. Cylindrical uses uniform longitude/latitude spacing for a cropped panoramic strip. Stereographic (Stereo) is a conformal wide-angle projection that stays finite beyond a hemisphere. The projection is fixed for this edit; change it here by returning to this screen.',
-            style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.35),
           ),
           const SizedBox(height: 22),
           FilledButton.icon(
@@ -446,23 +414,6 @@ class _OpenScreenState extends State<OpenScreen> {
               isError: true,
             ),
           ],
-          const SizedBox(height: 18),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.palette_outlined, size: 18, color: scheme.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Colour is managed end to end: the embedded source ICC profile is applied before preview and export, and the flat JPEG is tagged sRGB.',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    height: 1.35,
-                  ),
-                ),
-              ),
-            ],
-          ),
         ],
       ),
     );

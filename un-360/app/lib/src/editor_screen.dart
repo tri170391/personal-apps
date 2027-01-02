@@ -863,14 +863,6 @@ class _EditorScreenState extends State<EditorScreen> {
             footprint: _footprint,
             onSeek: _seekMinimap,
           ),
-          const SizedBox(height: 8),
-          Text(
-            'Tap or drag the minimap to aim the view. The outline is the current frame footprint; drag the preview to pan and pinch to change focal length.',
-            style: textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-              height: 1.35,
-            ),
-          ),
           const SizedBox(height: 14),
           Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
           const SizedBox(height: 8),
@@ -885,26 +877,6 @@ class _EditorScreenState extends State<EditorScreen> {
             textTheme,
             'Max-detail output',
             '${_state.outputW} × ${_state.outputH} px',
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Max detail matches the source pixel density at the centre of this frame; it does not equal the full panorama pixel count. Zoom out to include more source pixels.',
-            style: textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-              height: 1.35,
-            ),
-          ),
-          const SizedBox(height: 14),
-          Text(
-            _isCylindrical
-                ? 'Export is a flat sRGB JPEG using a cropped cylindrical projection with uniform longitude/latitude spacing. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.'
-                : _isStereographic
-                    ? 'Export is a flat sRGB JPEG using a stereographic projection: conformal, finite beyond a hemisphere, and less edge-stretched than rectilinear, though it still stretches toward the edges. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.'
-                    : 'Export is a flat sRGB JPEG sized from center source density (max detail); the frame corners may be upsampled. GPano XMP and the source ICC are removed, EXIF Orientation is set to 1, and the sRGB profile is embedded. Other metadata, including GPS, is kept.',
-            style: textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-              height: 1.35,
-            ),
           ),
         ],
       ),
@@ -1531,18 +1503,6 @@ class _EditorScreenState extends State<EditorScreen> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      _isCylindrical
-                          ? 'Export uses the same orientation, focal length and aspect ratio as the preview, with uniform longitude/latitude spacing. A partial frame naturally has fewer pixels than the whole panorama.'
-                          : _isStereographic
-                              ? 'Export uses the same orientation, focal length and aspect ratio as the preview with a stereographic projection. It preserves local shapes and stays finite beyond a hemisphere, though the frame still stretches toward the edges. A partial frame naturally has fewer pixels than the whole panorama.'
-                              : 'Export uses the same orientation, focal length and aspect ratio as the preview, sampled from center source density (max detail). A partial frame naturally has fewer pixels than the whole panorama; corners may be upsampled relative to the source.',
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                        height: 1.35,
-                      ),
-                    ),
                     if (needsPrefilterCpu) ...[
                       const SizedBox(height: 14),
                       Container(
@@ -1658,13 +1618,13 @@ class _EditorScreenState extends State<EditorScreen> {
                             scheme,
                             textTheme,
                             'Source scratch',
-                            'up to ~${_formatMegabytes(sourceBytes)} of needed 512 px tiles on disk',
+                            'up to ~${_formatMegabytes(sourceBytes)} on disk',
                           ),
                           _infoRow(
                             scheme,
                             textTheme,
                             'Output scratch',
-                            '~${_formatMegabytes(outputBytes)} raw tiles on disk',
+                            '~${_formatMegabytes(outputBytes)} on disk',
                           ),
                           if (resourceWarning != null) ...[
                             const SizedBox(height: 8),
@@ -1687,23 +1647,7 @@ class _EditorScreenState extends State<EditorScreen> {
                               ),
                             ),
                           ],
-                          const SizedBox(height: 8),
-                          Text(
-                            'Approximate working data only; excludes the compressed source, JPEG encoder buffers and UI. With scratch available, output is rendered as 512 × 512 tiles into a raw temp file, then encoded in row order. Sources and outputs above 100 MP are refused by a fixed sanity limit, not a device-memory check. If a scratch file cannot be created, export falls back to holding the source in RAM and streaming rows. ${_isCylindrical ? 'Cylindrical output uses uniform longitude/latitude spacing.' : _isStereographic ? 'Stereographic output is conformal and stays finite beyond a hemisphere, though it still stretches toward the edges.' : 'Output size uses center source density (max detail), so corners may be upsampled relative to the source.'}',
-                            style: textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                              height: 1.35,
-                            ),
-                          ),
                         ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'GPano XMP is removed and EXIF Orientation is set to upright. Ordinary EXIF, GPS, other XMP, IPTC and comments are retained. The source file is never modified.',
-                      style: textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                        height: 1.35,
                       ),
                     ),
                     const SizedBox(height: 18),

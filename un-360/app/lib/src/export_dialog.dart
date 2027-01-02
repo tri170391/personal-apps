@@ -141,14 +141,6 @@ class _ExportProgressDialogState extends State<_ExportProgressDialog> {
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
-              const SizedBox(height: 8),
-              Text(
-                'Full-resolution rendering, colour conversion and metadata rewriting run in the background. Cancelling stops the export before the file is written; the current decode or encode phase may finish first.',
-                style: textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  height: 1.35,
-                ),
-              ),
             ],
           ),
         ),
