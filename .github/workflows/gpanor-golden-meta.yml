@@ -122,6 +122,68 @@ jobs:
                   print('  ' + line)
           PY
 
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Check Aves-compatible XMP parsing
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/xmpcheck
+          curl -fsSL 'https://repo1.maven.org/maven2/com/drewnoakes/metadata-extractor/2.22.0/metadata-extractor-2.22.0.jar' -o /tmp/xmpcheck/metadata-extractor.jar
+          curl -fsSL 'https://repo1.maven.org/maven2/com/adobe/xmp/xmpcore/6.1.11/xmpcore-6.1.11.jar' -o /tmp/xmpcheck/xmpcore.jar
+          cat > /tmp/xmpcheck/CheckPanoramaXmp.java <<'JAVA'
+          import com.adobe.internal.xmp.XMPMeta;
+          import com.drew.imaging.ImageMetadataReader;
+          import com.drew.metadata.Metadata;
+          import com.drew.metadata.xmp.XmpDirectory;
+          import java.io.File;
+
+          public class CheckPanoramaXmp {
+            private static final String GPANO = "http://ns.google.com/photos/1.0/panorama/";
+            private static final String[] REQUIRED = {
+              "CroppedAreaImageHeightPixels",
+              "CroppedAreaImageWidthPixels",
+              "CroppedAreaLeftPixels",
+              "CroppedAreaTopPixels",
+              "FullPanoWidthPixels",
+            };
+
+            public static void main(String[] args) throws Exception {
+              boolean ok = true;
+              for (String path : args) {
+                System.out.println("=== " + path);
+                Metadata metadata = ImageMetadataReader.readMetadata(new File(path));
+                java.util.List<XmpDirectory> dirs = metadata.getDirectoriesOfType(XmpDirectory.class);
+                System.out.println("XMP directories: " + dirs.size());
+                boolean panorama = false;
+                for (XmpDirectory dir : dirs) {
+                  for (String error : dir.getErrors()) System.out.println("  XMP error: " + error);
+                  try {
+                    XMPMeta meta = dir.getXMPMeta();
+                    boolean all = true;
+                    for (String prop : REQUIRED) {
+                      boolean present = meta.doesPropertyExist(GPANO, prop);
+                      System.out.println("  " + prop + "=" + present);
+                      all &= present;
+                    }
+                    panorama |= all;
+                  } catch (Exception e) {
+                    System.out.println("  XMP parse failed: " + e);
+                  }
+                }
+                System.out.println("panorama=" + panorama);
+                ok &= panorama;
+              }
+              if (!ok) System.exit(1);
+            }
+          }
+          JAVA
+          javac -cp '/tmp/xmpcheck/metadata-extractor.jar:/tmp/xmpcheck/xmpcore.jar' -d /tmp/xmpcheck /tmp/xmpcheck/CheckPanoramaXmp.java
+          java -cp '/tmp/xmpcheck:/tmp/xmpcheck/metadata-extractor.jar:/tmp/xmpcheck/xmpcore.jar' CheckPanoramaXmp /tmp/golden/DSCF7889.jpg /tmp/golden/DSCF7889-gpanor.jpg
+
       - name: Validate metadata audit
         run: |
           python3 - <<'PY'
