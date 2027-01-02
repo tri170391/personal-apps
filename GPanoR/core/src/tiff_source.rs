@@ -6,11 +6,16 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
-use tiff::decoder::{Decoder, DecodingResult};
+use tiff::decoder::{Decoder, DecodingResult, Limits};
 use tiff::tags::Tag;
 use tiff::ColorType;
 
 use crate::error::{CoreError, Result};
+
+/// The fixed 8256x6192 RGB16 source needs about 292.5 MiB decoded, above the
+/// tiff crate's default 256 MiB ceiling. Keep a bounded ceiling large enough
+/// for that source rather than disabling decoder limits entirely.
+const MAX_DECODING_BYTES: usize = 512 * 1024 * 1024;
 
 /// Decoded RGB16 source image (values in the embedded source profile's encoding)
 /// together with the embedded ICC profile.
@@ -28,7 +33,12 @@ pub fn decode_tiff(path: &Path) -> Result<DecodedTiff> {
         path: path.to_path_buf(),
         message: e.to_string(),
     })?;
-    let mut decoder = Decoder::new(BufReader::new(file)).map_err(|e| CoreError::Tiff(e.to_string()))?;
+    let mut limits = Limits::default();
+    limits.decoding_buffer_size = MAX_DECODING_BYTES;
+    limits.intermediate_buffer_size = MAX_DECODING_BYTES;
+    let mut decoder = Decoder::new(BufReader::new(file))
+        .map_err(|e| CoreError::Tiff(e.to_string()))?
+        .with_limits(limits);
     let (width, height) = decoder.dimensions().map_err(|e| CoreError::Tiff(e.to_string()))?;
     let color = decoder.colortype().map_err(|e| CoreError::Tiff(e.to_string()))?;
     let depth = match color {
