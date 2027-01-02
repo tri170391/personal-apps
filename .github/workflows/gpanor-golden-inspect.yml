@@ -33,3 +33,7 @@ jobs:
           rclone lsf 'gdrive:' --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID" --files-only
           echo '--- recursive candidates'
           rclone lsf -R 'gdrive:' --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID" --files-only | grep -Ei 'golden|\.raf$|hugin|lightroom|gpanor' | head -200 || true
+          echo '--- GPanoRef.zip listing'
+          rclone copyto 'gdrive:Un-360/GPanoRef.zip' /tmp/GPanoRef.zip --drive-root-folder-id "$GDRIVE_ARTIFACTS_FOLDER_ID" --retries 3
+          ls -lh /tmp/GPanoRef.zip
+          unzip -l /tmp/GPanoRef.zip | head -80
