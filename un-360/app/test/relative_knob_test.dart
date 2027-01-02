@@ -24,6 +24,7 @@ void main() {
                     minimum: -180,
                     maximum: 180,
                     onChanged: (next) => value.value = next,
+                    centerText: current.round().toString(),
                     semanticLabel: 'Test knob',
                     semanticValue: current.toStringAsFixed(1),
                   ),
@@ -37,6 +38,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     final knob = find.byType(RelativeKnob);
+    expect(find.text('0'), findsOneWidget);
     await tester.tap(knob);
     await tester.pumpAndSettle();
     expect(value.value, 0);

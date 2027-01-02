@@ -16,6 +16,7 @@ class RelativeKnob extends StatefulWidget {
     required this.maximum,
     this.onChanged,
     this.size = 56,
+    this.centerText,
     this.semanticLabel,
     this.semanticValue,
   });
@@ -25,6 +26,9 @@ class RelativeKnob extends StatefulWidget {
   final double maximum;
   final ValueChanged<double>? onChanged;
   final double size;
+
+  /// Optional compact readout drawn inside the knob.
+  final String? centerText;
   final String? semanticLabel;
   final String? semanticValue;
 
@@ -89,6 +93,7 @@ class _RelativeKnobState extends State<RelativeKnob> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final centerText = widget.centerText;
     return Semantics(
       slider: true,
       enabled: _enabled,
@@ -110,16 +115,42 @@ class _RelativeKnobState extends State<RelativeKnob> {
           child: AnimatedScale(
             scale: _dragging ? 1.06 : 1.0,
             duration: const Duration(milliseconds: 90),
-            child: CustomPaint(
-              size: Size.square(widget.size),
-              painter: _KnobPainter(
-                fraction: _fraction,
-                trackColor: scheme.outlineVariant.withValues(alpha: 0.55),
-                progressColor: _enabled ? scheme.primary : scheme.outline,
-                pointerColor: _enabled ? scheme.primary : scheme.outline,
-                coreColor: scheme.surfaceContainerHighest,
-                borderColor: scheme.outlineVariant.withValues(alpha: 0.8),
-              ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                CustomPaint(
+                  size: Size.square(widget.size),
+                  painter: _KnobPainter(
+                    fraction: _fraction,
+                    trackColor: scheme.outlineVariant.withValues(alpha: 0.55),
+                    progressColor: _enabled ? scheme.primary : scheme.outline,
+                    pointerColor: _enabled ? scheme.primary : scheme.outline,
+                    coreColor: scheme.surfaceContainerHighest,
+                    borderColor: scheme.outlineVariant.withValues(alpha: 0.8),
+                  ),
+                ),
+                if (centerText != null && centerText.isNotEmpty)
+                  ExcludeSemantics(
+                    child: SizedBox(
+                      width: widget.size * 0.56,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          centerText,
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: _enabled
+                                ? scheme.onSurface
+                                : scheme.onSurfaceVariant,
+                            fontSize: widget.size * 0.23,
+                            fontWeight: FontWeight.w600,
+                            height: 1.0,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),
@@ -181,11 +212,10 @@ class _KnobPainter extends CustomPainter {
       ..strokeWidth = 2.4
       ..strokeCap = StrokeCap.round;
     canvas.drawLine(
-      center + direction * coreRadius * 0.12,
-      center + direction * coreRadius * 0.82,
+      center + direction * coreRadius * 1.16,
+      center + direction * radius * 0.94,
       pointerPaint,
     );
-    canvas.drawCircle(center, 2.1, Paint()..color = pointerColor);
   }
 
   @override

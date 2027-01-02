@@ -477,7 +477,7 @@ class _EditorScreenState extends State<EditorScreen> {
             ),
           ),
         ),
-        _buildPreviewKnobs(context, scheme),
+        _buildPreviewKnobs(scheme),
       ],
     );
   }
@@ -761,11 +761,32 @@ class _EditorScreenState extends State<EditorScreen> {
     return buffer.toString().trimRight();
   }
 
-  Widget _buildPreviewKnobs(BuildContext context, ColorScheme scheme) {
-    final textTheme = Theme.of(context).textTheme;
+  Widget _buildPreviewKnobs(ColorScheme scheme) {
     final horizon = _state.horizonBarDeg.clamp(-180.0, 180.0).toDouble();
     final yaw = _state.yawDeg.clamp(-180.0, 180.0).toDouble();
     final pitch = _state.pitchDeg.clamp(-90.0, 90.0).toDouble();
+    final useDirectFov = _usesDirectFov;
+    final hasDirectRange = _state.minHfovDeg.isFinite &&
+        _state.maxHfovDeg.isFinite &&
+        _state.minHfovDeg > 0 &&
+        _state.maxHfovDeg > _state.minHfovDeg;
+    final hasFocalRange = _state.minFocal35Mm.isFinite &&
+        _state.maxFocal35Mm.isFinite &&
+        _state.minFocal35Mm > 0 &&
+        _state.maxFocal35Mm > _state.minFocal35Mm;
+    final hasZoom = useDirectFov ? hasDirectRange : hasFocalRange;
+    final zoomValue = hasZoom
+        ? (useDirectFov ? _directFovT() : _focalT())
+        : 0.5;
+    final zoomChanged = hasZoom
+        ? (useDirectFov ? _setDirectFov : _setFocal)
+        : null;
+    final zoomSemanticValue = useDirectFov
+        ? '${_state.hfovDeg.toStringAsFixed(1)}°'
+        : '${_formatFocal(_state.focal35Mm)} mm';
+    final zoomCenterText = useDirectFov
+        ? '${_state.hfovDeg.toStringAsFixed(1)}°'
+        : '${_formatFocal(_state.focal35Mm)}mm';
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Row(
@@ -773,7 +794,6 @@ class _EditorScreenState extends State<EditorScreen> {
         children: [
           _buildPreviewKnob(
             scheme,
-            textTheme,
             icon: Icons.horizontal_rule,
             label: 'Horizon',
             value: horizon,
@@ -783,7 +803,6 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
           _buildPreviewKnob(
             scheme,
-            textTheme,
             icon: Icons.swap_horiz,
             label: 'Yaw',
             value: yaw,
@@ -793,7 +812,6 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
           _buildPreviewKnob(
             scheme,
-            textTheme,
             icon: Icons.swap_vert,
             label: 'Pitch',
             value: pitch,
@@ -801,20 +819,32 @@ class _EditorScreenState extends State<EditorScreen> {
             maximum: 90,
             onChanged: _setPitch,
           ),
+          _buildPreviewKnob(
+            scheme,
+            icon: Icons.zoom_in,
+            label: 'Zoom',
+            value: zoomValue,
+            minimum: 0,
+            maximum: 1,
+            onChanged: zoomChanged,
+            centerText: zoomCenterText,
+            semanticValue: zoomSemanticValue,
+          ),
         ],
       ),
     );
   }
 
   Widget _buildPreviewKnob(
-    ColorScheme scheme,
-    TextTheme textTheme, {
+    ColorScheme scheme, {
     required IconData icon,
     required String label,
     required double value,
     required double minimum,
     required double maximum,
-    required ValueChanged<double> onChanged,
+    required ValueChanged<double>? onChanged,
+    String? centerText,
+    String? semanticValue,
   }) {
     final clamped = value.isFinite
         ? value.clamp(minimum, maximum).toDouble()
@@ -824,31 +854,17 @@ class _EditorScreenState extends State<EditorScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 16, color: scheme.onSurfaceVariant),
-              const SizedBox(width: 4),
-              SizedBox(
-                width: 50,
-                child: Text(
-                  _signedDegrees(clamped),
-                  style: textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
+          Icon(icon, size: 18, color: scheme.onSurfaceVariant),
           const SizedBox(height: 2),
           RelativeKnob(
             value: clamped,
             minimum: minimum,
             maximum: maximum,
             onChanged: onChanged,
-            size: 44,
+            size: 56,
+            centerText: centerText ?? _signedDegrees(clamped),
             semanticLabel: label,
-            semanticValue: _signedDegrees(clamped),
+            semanticValue: semanticValue ?? _signedDegrees(clamped),
           ),
         ],
       ),
@@ -916,10 +932,6 @@ class _EditorScreenState extends State<EditorScreen> {
           const SizedBox(height: 14),
           Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
           const SizedBox(height: 8),
-          _buildFramingSection(scheme, textTheme),
-          const SizedBox(height: 14),
-          Divider(color: scheme.outlineVariant.withValues(alpha: 0.35)),
-          const SizedBox(height: 8),
           _infoRow(scheme, textTheme, 'Aspect', _state.aspect),
           _infoRow(scheme, textTheme, 'Projection', _projectionName),
           _infoRow(
@@ -930,181 +942,6 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildFocalSection(
-    ColorScheme scheme,
-    TextTheme textTheme,
-  ) {
-    if (_usesDirectFov) {
-      return _buildDirectFovSection(scheme, textTheme);
-    }
-    final minimum = _state.minFocal35Mm;
-    final maximum = _state.maxFocal35Mm;
-    final hasRange = minimum.isFinite &&
-        maximum.isFinite &&
-        minimum > 0 &&
-        maximum > minimum;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _panelLabel(scheme, textTheme, 'FOCAL LENGTH'),
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${_formatFocal(_state.focal35Mm)} mm',
-                    style: textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    '35 mm equivalent',
-                    style: textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Text(
-                        'Wide',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        'Telephoto',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            RelativeKnob(
-              value: hasRange ? _focalT() : 0.5,
-              minimum: 0,
-              maximum: 1,
-              onChanged: hasRange ? _setFocal : null,
-              size: 60,
-              semanticLabel: 'Focal length',
-              semanticValue: '${_formatFocal(_state.focal35Mm)} mm',
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        _infoRow(
-          scheme,
-          textTheme,
-          'Field of view',
-          '${_state.hfovDeg.toStringAsFixed(1)}° × ${_state.vfovDeg.toStringAsFixed(1)}°',
-        ),
-      ],
-    );
-  }
-
-  Widget _buildDirectFovSection(
-    ColorScheme scheme,
-    TextTheme textTheme,
-  ) {
-    final minimum = _state.minHfovDeg;
-    final maximum = _state.maxHfovDeg;
-    final hasRange = minimum.isFinite &&
-        maximum.isFinite &&
-        minimum > 0 &&
-        maximum > minimum;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _panelLabel(scheme, textTheme, 'HORIZONTAL FIELD OF VIEW'),
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${_state.hfovDeg.toStringAsFixed(1)}°',
-                    style: textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    _isCylindrical
-                        ? 'Cylindrical crop'
-                        : 'Stereographic view',
-                    style: textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Text(
-                        'Narrow',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        'Wide',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            RelativeKnob(
-              value: hasRange ? _directFovT() : 0.5,
-              minimum: 0,
-              maximum: 1,
-              onChanged: hasRange ? _setDirectFov : null,
-              size: 60,
-              semanticLabel: 'Field of view',
-              semanticValue: '${_state.hfovDeg.toStringAsFixed(1)}°',
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        _infoRow(
-          scheme,
-          textTheme,
-          'Field of view',
-          '${_state.hfovDeg.toStringAsFixed(1)}° × ${_state.vfovDeg.toStringAsFixed(1)}°',
-        ),
-      ],
-    );
-  }
-
-  Widget _buildFramingSection(
-    ColorScheme scheme,
-    TextTheme textTheme,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _panelLabel(scheme, textTheme, 'FRAMING'),
-        const SizedBox(height: 8),
-        _buildFocalSection(scheme, textTheme),
-      ],
     );
   }
 
